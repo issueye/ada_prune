@@ -22,10 +22,10 @@ func (s *uiState) footer(c *gui.Context) {
 		}
 		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
 			gui.Box(c).Size(6, 6).Radius(3).Background(dot)
-			gui.Text(c, "运行中").FontSize(10).TextColor(t.TextMuted)
+			gui.Text(c, "运行中").FontSize(fsLabel).TextColor(t.TextMuted)
 		})
-		gui.Text(c, s.endpoint()).FontSize(10).TextColor(t.TextMuted).SingleLine()
-		gui.Text(c, "数据目录 "+s.overview.DataDir).FontSize(10).TextColor(t.TextMuted).
+		gui.Text(c, s.endpoint()).FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
+		gui.Text(c, "数据目录 "+s.overview.DataDir).FontSize(fsLabel).TextColor(t.TextMuted).
 			MaxWidth(420).SingleLine()
 
 		gui.Spacer(c)
@@ -36,7 +36,7 @@ func (s *uiState) footer(c *gui.Context) {
 			storageLabel(s.overview.Degraded),
 			len(s.adapters),
 			version.Version,
-		)).FontSize(10).TextColor(t.TextMuted).SingleLine()
+		)).FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
 	})
 }
 
@@ -57,9 +57,9 @@ func (s *uiState) titleBar(c *gui.Context) {
 		gui.Row(c).Gap(9).AlignItems(gui.Center).Children(func() {
 			gui.Box(c).Size(24, 24).Radius(7).Center().Background(t.Accent).
 				Children(func() {
-					gui.Text(c, "A").FontSize(13).Bold().TextColor(t.AccentText)
+					gui.Text(c, "A").FontSize(fsCard).Bold().TextColor(t.AccentText)
 				})
-			gui.Text(c, "AdaPrune").FontSize(13).Bold().SingleLine()
+			gui.Text(c, "AdaPrune").FontSize(fsCard).Bold().SingleLine()
 			pill(c, "v"+version.Version, t.TextMuted, t.TextMuted.Alpha(0.1))
 		})
 
@@ -70,7 +70,7 @@ func (s *uiState) titleBar(c *gui.Context) {
 			Cursor(gui.CursorPointer)
 		search.Children(func() {
 			gui.Icon(c, iconSearch()).FontSize(13).TextColor(t.TextMuted)
-			gui.Text(c, "搜索页面、上游或模型").FontSize(11).TextColor(t.TextMuted).SingleLine()
+			gui.Text(c, "搜索页面、上游或模型").FontSize(fsBody).TextColor(t.TextMuted).SingleLine()
 			gui.Spacer(c)
 			gui.Text(c, "Ctrl K").FontSize(9).TextColor(t.TextMuted)
 		})
@@ -112,39 +112,84 @@ func (s *uiState) endpoint() string {
 	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
+// header is the page's masthead: kicker, title, subtitle, then the actions the
+// current page owns — the create buttons and toggles live here so every page's
+// primary move sits in the same place, as the design's per-page right column
+// does.
 func (s *uiState) header(c *gui.Context) {
 	t := c.Theme()
 	meta, ok := pageTitles[s.page]
 	if !ok {
 		meta = pageTitle{"", "总览", ""}
 	}
-	gui.Row(c).Padding(32, spM, spL, spM).Gap(spM).AlignItems(gui.Center).Children(func() {
-		gui.Column(c).Gap(2).Children(func() {
-			if meta.Kicker != "" {
-				gui.Text(c, meta.Kicker).FontSize(9).TextColor(t.TextMuted).LetterSpacing(0.4)
+	gui.Column(c).FillWidth().Children(func() {
+		gui.Row(c).Padding(32, spM, spL, spM).Gap(spM).AlignItems(gui.Center).Children(func() {
+			gui.Column(c).Gap(2).Children(func() {
+				if meta.Kicker != "" {
+					gui.Text(c, meta.Kicker).FontSize(9).TextColor(t.TextMuted).LetterSpacing(0.4)
+				}
+				gui.Text(c, meta.Title).FontSize(fsPage).Bold().LineHeight(1.1)
+				gui.Text(c, meta.Subtitle).FontSize(12).TextColor(t.TextMuted)
+			})
+			gui.Spacer(c)
+			s.pageActions(c)
+			if s.loading {
+				gui.Spinner(c)
 			}
-			gui.Text(c, meta.Title).FontSize(22).Bold().LineHeight(1.1)
-			gui.Text(c, meta.Subtitle).FontSize(12).TextColor(t.TextMuted)
+			if iconButton(c, iconRefresh(), "刷新").Clicked() {
+				s.pageErr = ""
+				s.reload()
+			}
 		})
-		gui.Spacer(c)
-		if s.page == "/" {
-			if primaryIconButton(c, iconPlus(), "新建供应商").Clicked() {
-				s.openNewProvider()
-			}
+	})
+}
+
+// pageActions renders the current page's own controls in the header: the move
+// the page exists for, one click away from anywhere on it.
+func (s *uiState) pageActions(c *gui.Context) {
+	switch s.page {
+	case "/":
+		if primaryIconButton(c, iconPlus(), "新建供应商").Clicked() {
+			s.openNewProvider()
 		}
-		if s.status != "" {
-			fg, bg := t.Success, t.Success.Alpha(0.12)
-			if s.isErr {
-				fg, bg = t.Danger, t.Danger.Alpha(0.12)
-			}
-			pill(c, s.status, fg, bg)
+	case "/providers":
+		if primaryIconButton(c, iconPlus(), "新建供应商").Clicked() {
+			s.openNewProvider()
 		}
-		if s.loading {
-			gui.Spinner(c)
+	case "/logs":
+		// The tail follows the 5s poll while on; off means the table only
+		// moves when the user refreshes, so a row stays put to read.
+		live := s.liveTail
+		gui.Toggle(c, &live, "实时刷新")
+		s.liveTail = live
+	case "/models":
+		if iconButton(c, iconDownload(), "从上游拉取").Clicked() {
+			s.openDiscover()
 		}
-		if iconButton(c, iconRefresh(), "刷新").Clicked() {
-			s.pageErr = ""
+		if primaryIconButton(c, iconPlus(), "添加模型").Clicked() {
+			s.openModelForm()
+		}
+	case "/keys":
+		if primaryIconButton(c, iconPlus(), "新建客户端密钥").Clicked() {
+			s.openKeyForm()
+		}
+	case "/credentials":
+		if iconButton(c, iconRefresh(), "刷新额度").Clicked() {
+			s.run("刷新额度", func() error {
+				_, err := s.app.Admin.RefreshAllUsage(s.ctx())
+				return err
+			})
+		}
+	case "/settings":
+		if n := s.dirtySettingsCount(); n > 0 {
+			pill(c, fmt.Sprintf("未保存 %d 项", n), c.Theme().Warning, c.Theme().Warning.Alpha(0.12))
+		}
+		if gui.Button(c, "重新载入").Clicked() {
+			s.settingsError = ""
 			s.reload()
 		}
-	})
+		if gui.PrimaryButton(c, "保存").Clicked() {
+			s.saveSettings()
+		}
+	}
 }

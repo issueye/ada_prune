@@ -84,9 +84,8 @@ func TestRouteModelCreateSpansProviders(t *testing.T) {
 		t.Fatalf("selected members = %d, want 2", state.routeMemberCount())
 	}
 
-	// Priority 10 is tried before 5.
-	state.routeFormMembers[a.ID].Priority = "10"
-	state.routeFormMembers[b.ID].Priority = "5"
+	// The chain order derives the priority: a was checked first, so it sits
+	// on top and is tried before b.
 	state.routeFormName = "fast"
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {
@@ -120,7 +119,7 @@ func TestRouteModelCreateSpansProviders(t *testing.T) {
 	if !providers["Provider A"] || !providers["Provider B"] {
 		t.Fatalf("members should span both providers: %+v", route.Members)
 	}
-	if route.Members[0].ModelID != a.ID || route.Members[0].Priority != 10 {
+	if route.Members[0].ModelID != a.ID || route.Members[0].Priority <= route.Members[1].Priority {
 		t.Fatalf("priority order is wrong: %+v", route.Members)
 	}
 
@@ -192,8 +191,6 @@ func TestRouteModelEditAndDelete(t *testing.T) {
 		t.Fatalf("check second: %v", err)
 	}
 	tt.Frame()
-	state.routeFormMembers[models[1].ID].Priority = "3"
-	tt.Frame()
 	if err := tt.Click("保存"); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -241,4 +238,68 @@ func TestRouteModelEditAndDelete(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("confirming 删除 should delete the route; routes = %+v", state.routeModels)
+}
+
+// TestRouteMemberReorder pins the chain ordering UX: checking appends to the
+// chain's tail, the up arrow swaps a member upward, and the derived priority
+// follows the chain — the top member is tried first.
+func TestRouteMemberReorder(t *testing.T) {
+	state, tt := newTester(t)
+	a := createRouteTestModel(t, state, "Provider A", "gpt-a")
+	b := createRouteTestModel(t, state, "Provider B", "gpt-b")
+
+	state.page = "/route-models"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	tt.Frame()
+
+	if err := tt.Click("新建路由模型"); err != nil {
+		t.Fatalf("open route form: %v", err)
+	}
+	tt.Frame()
+
+	// b first, a second: b sits on top of the chain.
+	if err := tt.Click("选择 " + b.PublicName); err != nil {
+		t.Fatalf("check b: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("选择 " + a.PublicName); err != nil {
+		t.Fatalf("check a: %v", err)
+	}
+	tt.Frame()
+	if got := state.routeFormOrder; len(got) != 2 || got[0] != b.ID || got[1] != a.ID {
+		t.Fatalf("chain = %v, want [%d %d]", got, b.ID, a.ID)
+	}
+
+	// The up arrow moves a above b; the top member's arrow is disabled.
+	if err := tt.Click("上移 " + a.PublicName); err != nil {
+		t.Fatalf("move a up: %v", err)
+	}
+	tt.Frame()
+	if got := state.routeFormOrder; len(got) != 2 || got[0] != a.ID || got[1] != b.ID {
+		t.Fatalf("chain after move = %v, want [%d %d]", got, a.ID, b.ID)
+	}
+
+	state.routeFormName = "fast"
+	if err := tt.Click("保存"); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := state.refresh(); err != nil {
+			t.Fatalf("refresh: %v", err)
+		}
+		if len(state.routeModels) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(state.routeModels) != 1 || len(state.routeModels[0].Members) != 2 {
+		t.Fatalf("routes = %+v, want one route with two members", state.routeModels)
+	}
+	members := state.routeModels[0].Members
+	if members[0].ModelID != a.ID || members[0].Priority <= members[1].Priority {
+		t.Fatalf("the chain top should carry the higher priority: %+v", members)
+	}
 }

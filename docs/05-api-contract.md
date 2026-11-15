@@ -358,8 +358,8 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 | :--- | :--- | :--- |
 | GET | `/admin/api/logs?limit&offset&endpoint&status&providerId&model&clientKeyId&from&to` | 分页 |
 | GET | `/admin/api/logs/stream` | SSE 实时流 |
-| GET | `/admin/api/usage?from&to&groupBy=day\|model\|provider\|clientKey` | 聚合 |
-| GET | `/admin/api/usage/summary?from&to` | 汇总卡（请求数 / 成功率 / token / 费用） |
+| GET | `/admin/api/usage?from&to&groupBy=day\|model\|provider\|clientKey` | 聚合；`from/to` 为本地日历日 `YYYY-MM-DD`（闭区间），`day` 桶同为本地日 |
+| GET | `/admin/api/usage/summary?from&to` | 汇总卡（请求数 / 成功率 / token / 费用），日界同上 |
 
 日志行：
 

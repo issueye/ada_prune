@@ -35,7 +35,7 @@ func TestTableRowActionsDropdown(t *testing.T) {
 	if state.providerSel != 0 {
 		t.Fatalf("selected row = %d, want 0", state.providerSel)
 	}
-	if !tt.HasText("供应商 · OpenAI 主号") {
+	if !tt.HasText("基础地址") {
 		t.Fatalf("detail panel is missing; texts: %v", tt.Texts())
 	}
 
@@ -50,16 +50,25 @@ func TestTableRowActionsDropdown(t *testing.T) {
 		}
 	}
 
-	// Choosing an item runs the action and closes the menu. The action writes
-	// off the main thread; without a window the result lands only in the store,
-	// so poll a refresh for it.
-	if err := tt.Click("停用"); err != nil {
-		t.Fatalf("choose menu item: %v", err)
+	// Clicking the trigger again closes the menu without running anything
+	// (a popover toggles on its trigger).
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("close the row menu: %v", err)
 	}
 	tt.Frame()
-	// 编辑 only exists in the menu; the page subtitle already contains 探活.
-	if tt.HasText("编辑") {
-		t.Fatalf("the menu should close after a choice; texts: %v", tt.Texts())
+	if state.confirmOpen {
+		t.Fatal("closing the row menu must not open the confirm dialog")
+	}
+
+	// The detail card's action bar carries the same moves: 停用 disables the
+	// provider. The action writes off the main thread; without a window the
+	// result lands only in the store, so poll a refresh for it.
+	if err := tt.Click("停用"); err != nil {
+		t.Fatalf("click the detail bar's 停用: %v", err)
+	}
+	tt.Frame()
+	if state.confirmOpen {
+		t.Fatal("a non-destructive choice must not open the confirm dialog")
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

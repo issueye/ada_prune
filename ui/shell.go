@@ -8,9 +8,6 @@ import (
 // view builds the window: the title bar the app draws itself, the sidebar with
 // the navigation, the page header, the page body, the status footer and any open
 // dialog.
-// view builds the window: the title bar the app draws itself, the sidebar with
-// the navigation, the page header, the page body, the status footer and any open
-// dialog.
 func (s *uiState) view(c *gui.Context) {
 	c.SetTheme(appTheme(s.dark))
 	t := c.Theme()
@@ -29,6 +26,10 @@ func (s *uiState) view(c *gui.Context) {
 		gui.Divider(c)
 		s.footer(c)
 
+		// The toast stack overlays the window's top-right corner: success
+		// feedback and failures alike, so no page reserves room for either.
+		s.toastViewport(c)
+
 		// The provider form is a modal so it can be opened from anywhere and
 		// cannot be confused with the page behind it. Escape or a click outside
 		// closes it (mygo clears the flag).
@@ -43,6 +44,9 @@ func (s *uiState) view(c *gui.Context) {
 		})
 		gui.Modal(c, &s.routeFormOpen, func() {
 			s.routeDialog(c)
+		})
+		gui.Modal(c, &s.keyFormOpen, func() {
+			s.keyDialog(c)
 		})
 		gui.Modal(c, &s.paletteOpen, func() {
 			s.paletteDialog(c)
@@ -65,9 +69,6 @@ func (s *uiState) view(c *gui.Context) {
 	})
 }
 
-// registerShortcuts wires the window-level keys: refresh, page jumps by number
-// and the command palette. They yield while a dialog covers the window, so a
-// stray chord never acts on the page underneath.
 // registerShortcuts wires the window-level keys: refresh, page jumps by number
 // and the command palette. They yield while a dialog covers the window, so a
 // stray chord never acts on the page underneath.
@@ -109,30 +110,7 @@ func (s *uiState) registerShortcuts(c *gui.Context) {
 	}
 }
 
-// footer is the window's status strip: run state and endpoint on the left, the
-// changing numbers and where the data lives on the right.
-//
-// Everything that merely *reports* lives here rather than in the title bar: the
-// title bar is a drag handle, and status that moves around under the pointer is
-// hard to read.
-
-// titleBar replaces the OS title bar: brand and version on the left. It stays
-// deliberately empty otherwise — run state and counts belong to the footer.
-// The window's own controls float above it, so the padding comes from the room
-// they take.
-
-// endpoint renders the listener address. The actually bound host/port wins:
-// the configured port can drift when the desktop shell scans for a free one,
-// and the UI must never advertise an address that does not answer.
-
-// navRow is one sidebar item: a surface pill with an accent bar when chosen.
-// Enter or Space activates the focused row, so the sidebar works without a
-// pointer. Folded, the icon alone carries the page — named for the reader and
-// screen readers, with the label as a tooltip.
-
-// sidebarToggle folds or unfolds the rail; the choice persists (see
-// toggleSidebar). Folded, the chevron alone fills the row.
-
+// pageBody switches on the current page; each page lives in its own file.
 func (s *uiState) pageBody(c *gui.Context) {
 	switch s.page {
 	case "/logs":

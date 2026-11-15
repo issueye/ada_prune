@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	gui "github.com/egoist/mygo/ui"
@@ -24,12 +25,18 @@ func (s *uiState) paletteDialog(c *gui.Context) {
 	gui.Column(c).Width(520).Gap(spM).Children(func() {
 		// The field takes the focus when the palette opens, so typing filters
 		// immediately; Escape closes the palette (the modal clears the flag).
-		gui.TextInput(c, &s.paletteQuery).FillWidth().AutoFocus().
-			Placeholder("搜索页面或动作…")
+		// The result count rides the search row, the way the design reads.
+		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+			gui.TextInput(c, &s.paletteQuery).FillWidth().AutoFocus().
+				Placeholder("搜索页面或动作…")
+			items := s.paletteItems()
+			gui.Text(c, fmt.Sprintf("%d 个结果", len(items))).FontSize(fsLabel).
+				Font(monoFamily).TextColor(t.TextMuted).SingleLine()
+		})
 
 		items := s.paletteItems()
 		if len(items) == 0 {
-			gui.Text(c, "没有匹配的页面或动作").FontSize(11).TextColor(t.TextMuted)
+			gui.Text(c, "没有匹配的页面或动作").FontSize(fsBody).TextColor(t.TextMuted)
 			return
 		}
 
@@ -46,8 +53,27 @@ func (s *uiState) paletteDialog(c *gui.Context) {
 				}
 			})
 		})
-		gui.Text(c, "Enter 选择 · Esc 关闭 · Cmd+1..9 直达页面").FontSize(10).
-			TextColor(t.TextMuted)
+		s.paletteKeycaps(c)
+	})
+}
+
+// paletteKeycaps is the footer's shortcut row: one keycap per key, the design's
+// "keyboard first" signature.
+func (s *uiState) paletteKeycaps(c *gui.Context) {
+	t := c.Theme()
+	keycap := func(label string) {
+		gui.Box(c).Height(20).Padding(0, 6).Radius(4).Center().
+			Background(t.TextMuted.Alpha(0.08)).Border(1, t.Border).Children(func() {
+			gui.Text(c, label).FontSize(9).Font(monoFamily).TextColor(t.TextMuted)
+		})
+	}
+	gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
+		keycap("Enter")
+		gui.Text(c, "选择").FontSize(fsLabel).TextColor(t.TextMuted)
+		keycap("Esc")
+		gui.Text(c, "关闭").FontSize(fsLabel).TextColor(t.TextMuted)
+		keycap("Ctrl 1..9")
+		gui.Text(c, "直达页面").FontSize(fsLabel).TextColor(t.TextMuted)
 	})
 }
 

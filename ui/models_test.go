@@ -333,8 +333,8 @@ func TestModelCardCopiesPublicName(t *testing.T) {
 	if got := tt.Clipboard(); got != state.models[0].PublicName {
 		t.Fatalf("clipboard = %q, want %q", got, state.models[0].PublicName)
 	}
-	if state.status != "已复制到剪贴板" {
-		t.Fatalf("status = %q, want copy confirmation", state.status)
+	if state.lastToast.Title != "已复制到剪贴板" || state.lastToast.Type != "success" {
+		t.Fatalf("toast = %+v, want a copy confirmation", state.lastToast)
 	}
 }
 

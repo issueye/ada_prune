@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"strconv"
+	"time"
+
 	"github.com/learningdog1/ada_prune/internal/admin"
 	"github.com/learningdog1/ada_prune/internal/store"
-	"strconv"
 )
 
 // reload fetches the current page with the header spinner.
@@ -40,8 +42,9 @@ func (s *uiState) load(showSpinner bool) {
 				s.loading = false
 			}
 			if err != nil {
+				// The page's own errorLine carries the detail; a poll failing
+				// every five seconds must not stack persistent notices.
 				s.pageErr = err.Error()
-				s.flash("加载失败", true)
 				return
 			}
 			s.pageErr = ""
@@ -85,12 +88,42 @@ func (s *uiState) fetch(page string) (fetched, error) {
 
 	switch page {
 	case "/":
-		// The dashboard shows provider health as well as the aggregates.
+		// The dashboard shows provider health, the last requests and the
+		// compare windows: yesterday for the KPI deltas, a week for the
+		// availability line. All of it rides the same payload. The endpoints
+		// list feeds the first-run card's protocol paths.
 		rows, err := s.app.Admin.ListProviders(ctx)
 		if err != nil {
 			return f, err
 		}
-		f.lists = &lists{providers: rows}
+		logs, err := s.app.Admin.Logs(ctx, admin.LogsQuery{Limit: 5})
+		if err != nil {
+			return f, err
+		}
+		endpoints, err := s.app.Admin.ListEndpoints(ctx)
+		if err != nil {
+			return f, err
+		}
+		from := time.Now().AddDate(0, 0, -7).Format("2006-01-02")
+		daily, err := s.app.Admin.Usage(ctx, admin.UsageQuery{From: from, GroupBy: store.GroupByDay})
+		if err != nil {
+			return f, err
+		}
+		// The availability line counts the window's failed calls; two cheap
+		// totals beat pulling the rows themselves.
+		weekStart := time.Now().AddDate(0, 0, -7).UnixMilli()
+		bad4, err := s.app.Admin.Logs(ctx, admin.LogsQuery{Limit: 1, From: weekStart, Status: "4xx"})
+		if err != nil {
+			return f, err
+		}
+		bad5, err := s.app.Admin.Logs(ctx, admin.LogsQuery{Limit: 1, From: weekStart, Status: "5xx"})
+		if err != nil {
+			return f, err
+		}
+		f.lists = &lists{
+			providers: rows, logs: logs, usageDaily: daily, endpoints: endpoints,
+			failed7d: bad4.Total + bad5.Total,
+		}
 
 	case "/logs":
 		page := s.logPage
@@ -146,7 +179,17 @@ func (s *uiState) fetch(page string) (fetched, error) {
 		if err != nil {
 			return f, err
 		}
-		f.lists = &lists{providers: rows}
+		// The detail card reads the selected provider's credential pool and
+		// its model chips, so the page carries both alongside the list.
+		creds, err := s.app.Admin.ListCredentials(ctx, 0)
+		if err != nil {
+			return f, err
+		}
+		models, err := s.app.Admin.ListModels(ctx, admin.ModelFilterInput{})
+		if err != nil {
+			return f, err
+		}
+		f.lists = &lists{providers: rows, credentials: creds, models: models}
 
 	case "/models":
 		// The whole catalogue loads once; the search box filters it locally, so
@@ -160,7 +203,12 @@ func (s *uiState) fetch(page string) (fetched, error) {
 		if err != nil {
 			return f, err
 		}
-		f.lists = &lists{models: rows, providers: provs}
+		// The cards show their route-model membership count.
+		routes, err := s.app.Admin.ListRouteModels(ctx)
+		if err != nil {
+			return f, err
+		}
+		f.lists = &lists{models: rows, providers: provs, routeModels: routes}
 
 	case "/route-models":
 		// The form picks members from every provider, so the page loads the
@@ -187,7 +235,13 @@ func (s *uiState) fetch(page string) (fetched, error) {
 		if err != nil {
 			return f, err
 		}
-		f.lists = &lists{clientKeys: rows}
+		// The接入 block suggests the first routable model, so the page also
+		// carries the catalogue.
+		models, err := s.app.Admin.ListModels(ctx, admin.ModelFilterInput{})
+		if err != nil {
+			return f, err
+		}
+		f.lists = &lists{clientKeys: rows, models: models}
 
 	case "/endpoints":
 		rows, err := s.app.Admin.ListEndpoints(ctx)
@@ -227,6 +281,15 @@ func (s *uiState) apply(page string, f fetched) {
 		// The watchdogs display in seconds; the config stores milliseconds.
 		s.streamIdleText = strconv.FormatInt(f.settings.StreamIdleMs/1000, 10)
 		s.nonStreamIdleText = strconv.FormatInt(f.settings.NonStreamIdleMs/1000, 10)
+		s.keepAliveText = strconv.FormatInt(f.settings.KeepAliveTimeoutMs/1000, 10)
+		s.maxBodyText = strconv.FormatInt(f.settings.MaxBodyMB, 10)
+		s.allowAnonymous = f.settings.AllowAnonymous
+		s.logFileText = f.settings.LogFile
+		s.modelRefreshText = strconv.FormatInt(f.settings.ModelRefreshIntervalMs/1000, 10)
+		s.usageRefreshText = strconv.FormatInt(f.settings.AccountUsageRefreshMs/1000, 10)
+		s.driftCheckText = strconv.FormatInt(f.settings.DriftCheckIntervalMs/1000, 10)
+		s.idleSweepText = strconv.FormatInt(f.settings.IdleWindowSweepInterval/1000, 10)
+		s.settingsBase = s.settingsFields()
 		if s.settingsSection == "" {
 			s.settingsSection = "服务"
 		}
@@ -237,6 +300,12 @@ func (s *uiState) apply(page string, f fetched) {
 	switch page {
 	case "/":
 		s.providers = f.lists.providers
+		// The dashboard's recent rows and compare windows ride the same
+		// fields the dedicated pages use; leaving the page resets them.
+		s.logs = f.lists.logs
+		s.usageDaily = f.lists.usageDaily
+		s.failed7d = f.lists.failed7d
+		s.endpoints = f.lists.endpoints
 	case "/logs":
 		// The fetch may have corrected an out-of-range page (rows deleted
 		// under the reader): adopt the page the rows actually came from.
@@ -264,6 +333,9 @@ func (s *uiState) apply(page string, f fetched) {
 		s.usageDaily = f.lists.usageDaily
 	case "/providers":
 		s.providers = f.lists.providers
+		s.credentials = f.lists.credentials
+		s.models = f.lists.models
+		s.modelsAll = f.lists.models
 		if s.providerSel >= len(s.providers) {
 			s.providerSel = -1
 		}
@@ -271,6 +343,7 @@ func (s *uiState) apply(page string, f fetched) {
 		s.modelsAll = f.lists.models
 		s.filterModels()
 		s.providers = f.lists.providers
+		s.routeModels = f.lists.routeModels
 	case "/route-models":
 		s.routeModels = f.lists.routeModels
 		s.models = f.lists.models
@@ -282,6 +355,8 @@ func (s *uiState) apply(page string, f fetched) {
 		}
 	case "/keys":
 		s.clientKeys = f.lists.clientKeys
+		s.models = f.lists.models
+		s.modelsAll = f.lists.models
 		if s.keySel >= len(s.clientKeys) {
 			s.keySel = -1
 		}

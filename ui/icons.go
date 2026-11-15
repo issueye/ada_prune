@@ -151,3 +151,39 @@ var iconChevronLeft = sync.OnceValue(func() *gui.SVG {
 var iconChevronRight = sync.OnceValue(func() *gui.SVG {
 	return gui.MustParseSVG(strokeIcon(`<polyline points="9 18 15 12 9 6"/>`))
 })
+
+// iconCheck marks a capability the adapter has, or a self-check that passed.
+var iconCheck = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(`<polyline points="20 6 9 17 4 12"/>`))
+})
+
+// iconWarning marks failure feedback and self-checks that need attention.
+var iconWarning = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(
+		`<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86` +
+			`a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>`))
+})
+
+// iconExternal opens something outside the window: the full request log.
+var iconExternal = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(
+		`<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>` +
+			`<polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>`))
+})
+
+// iconTrash is the destructive icon button of a detail panel.
+var iconTrash = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(
+		`<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6` +
+			`m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>`))
+})
+
+// iconChevronUp moves a chain member one step earlier.
+var iconChevronUp = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(`<polyline points="18 15 12 9 6 15"/>`))
+})
+
+// iconChevronDown moves a chain member one step later.
+var iconChevronDown = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(`<polyline points="6 9 12 15 18 9"/>`))
+})

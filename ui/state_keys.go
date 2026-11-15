@@ -3,10 +3,12 @@ package ui
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
+
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/admin"
 	"github.com/learningdog1/ada_prune/internal/store"
-	"strings"
 )
 
 func (s *uiState) setCredentialStatus(index int, status string) {
@@ -42,7 +44,7 @@ func (s *uiState) deleteCredential(index int) {
 	}
 	id := rows[index].ID
 	name := rows[index].Name
-	s.confirm("删除凭据 "+name+"？",
+	s.confirm("删除凭据「"+name+"」？",
 		"该上游密钥立即不可用；若它是路由固定的凭据，固定设置一并清除。此操作不可撤销。",
 		"删除", func() {
 			s.run("删除凭据", func() error {
@@ -51,26 +53,54 @@ func (s *uiState) deleteCredential(index int) {
 		})
 }
 
+// openKeyForm resets and opens the client-key create dialog.
+func (s *uiState) openKeyForm() {
+	s.keyFormName = ""
+	s.keyFormQuota = ""
+	s.keyFormError = ""
+	s.keyFormOpen = true
+}
+
+// createClientKey runs the create dialog: a name is required, the quota is an
+// optional token count. On success the dialog closes and the one-time banner
+// carries the plaintext, the only time the UI ever shows it.
 func (s *uiState) createClientKey() {
-	name := strings.TrimSpace(s.newKeyName)
+	name := strings.TrimSpace(s.keyFormName)
 	if name == "" {
-		s.flash("请先填写密钥名称", true)
+		s.keyFormError = "请先填写密钥名称"
 		return
 	}
+	quota := int64(0)
+	if text := strings.TrimSpace(s.keyFormQuota); text != "" {
+		value, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || value < 0 {
+			s.keyFormError = "额度必须是不小于 0 的整数（token 数，留空表示不限）"
+			return
+		}
+		quota = value
+	}
+	apply := func(created store.CreatedClientKey, err error) {
+		if err != nil {
+			s.keyFormError = err.Error()
+			return
+		}
+		s.keyFormOpen = false
+		s.createdToken = created.Token
+		s.flash("已创建，明文只显示这一次", false)
+		s.reloadQuiet()
+	}
 	go func() {
-		created, err := s.app.Admin.CreateClientKey(context.Background(), admin.ClientKeyInput{Name: name})
+		created, err := s.app.Admin.CreateClientKey(context.Background(), admin.ClientKeyInput{
+			Name:        name,
+			QuotaTokens: quota,
+		})
 		if s.win == nil {
+			// Headless (view tests): no render loop, apply directly.
+			apply(created, err)
 			return
 		}
 		s.win.Update(func() {
-			if err != nil {
-				s.flash("创建失败: "+err.Error(), true)
-				return
-			}
-			s.createdToken = created.Token
-			s.newKeyName = ""
-			s.flash("已创建，可随时从行操作取回", false)
-			s.reloadQuiet()
+			apply(created, err)
 		})
 	}()
 }
@@ -82,9 +112,9 @@ func (s *uiState) rotateClientKey(index int) {
 	}
 	id := rows[index].ID
 	name := rows[index].Name
-	s.confirm("轮换密钥 "+name+"？",
-		"旧明文立即失效，所有正在使用它的下游工具会断开；新明文会弹出，之后也可随时从行操作取回。",
-		"轮换", func() {
+	s.confirm("轮换密钥「"+name+"」？",
+		"旧明文立即失效，正在使用它的下游工具会断开；先改下游配置，再轮换，避免中断。新明文只显示一次。",
+		"轮换密钥", func() {
 			go func() {
 				token, err := s.app.Admin.RotateClientKey(context.Background(), id)
 				if s.win == nil {
@@ -110,9 +140,9 @@ func (s *uiState) deleteClientKey(index int) {
 	}
 	id := rows[index].ID
 	name := rows[index].Name
-	s.confirm("删除客户端密钥 "+name+"？",
-		"使用这个密钥的下游工具将立即收到 401，需要换新密钥才能恢复。此操作不可撤销。",
-		"删除", func() {
+	s.confirm("删除客户端密钥「"+name+"」？",
+		"该密钥会立刻失效，正在使用它的下游工具将收到 401，删除后不可撤销。",
+		"删除密钥", func() {
 			s.run("删除密钥", func() error {
 				return s.app.Admin.DeleteClientKey(context.Background(), id)
 			})

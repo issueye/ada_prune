@@ -39,7 +39,7 @@ func TestDeleteProviderRequiresConfirmation(t *testing.T) {
 	if !state.confirmOpen {
 		t.Fatal("delete should open a confirmation first")
 	}
-	if !tt.HasText("删除供应商 待删供应商？") {
+	if !tt.HasText("删除供应商「待删供应商」？") {
 		t.Fatalf("the confirmation should name the provider; texts: %v", tt.Texts())
 	}
 
@@ -111,7 +111,8 @@ func TestClientKeyTokenDismissesAndClears(t *testing.T) {
 }
 
 // TestOnboardingCardGuidesFirstRun pins the first-run guide: an empty gateway
-// shows the three steps, and the primary action opens the provider form.
+// shows the three steps with the self-check beside them, and the primary
+// action opens the provider form.
 func TestOnboardingCardGuidesFirstRun(t *testing.T) {
 	state, tt := newTester(t)
 
@@ -121,10 +122,12 @@ func TestOnboardingCardGuidesFirstRun(t *testing.T) {
 	}
 	tt.Frame()
 
-	if !tt.HasText("三步接入") {
-		t.Fatalf("the onboarding card is missing; texts: %v", tt.Texts())
+	for _, text := range []string{"三步把网关接上", "启动自检", "客户端接入"} {
+		if !tt.HasText(text) {
+			t.Fatalf("the onboarding screen is missing %q; texts: %v", text, tt.Texts())
+		}
 	}
-	if err := tt.Click("新建供应商"); err != nil {
+	if err := tt.Click("+ 新建供应商"); err != nil {
 		t.Fatalf("click the guide's action: %v", err)
 	}
 	tt.Frame()
@@ -173,7 +176,10 @@ func TestLogDetailPanelShowsRow(t *testing.T) {
 	state.logSel = 4
 	tt.Frame()
 
-	for _, text := range []string{"请求 ID", "供应商", "客户端密钥", "耗时 / TTFT", "完成原因", "错误类型", "upstream_stream_error"} {
+	// The detail's sections: routing, the time line, usage, and the failure
+	// banner the design pins on a broken stream.
+	for _, text := range []string{"请求 ID", "上游", "客户端密钥", "时间线", "用量与费用",
+		"upstream_stream_error"} {
 		if !tt.HasText(text) {
 			t.Fatalf("the log detail is missing %q; texts: %v", text, tt.Texts())
 		}
@@ -397,7 +403,12 @@ func TestHealthRowNavigatesToProvider(t *testing.T) {
 	if state.providerSel != 0 {
 		t.Fatalf("providerSel = %d, want 0", state.providerSel)
 	}
-	if !tt.HasText("供应商 · OpenAI 主号") {
+	// The detail loads with the page's data; wait for the fetch to land.
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh providers: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("基础地址") {
 		t.Fatalf("the provider detail should be selected; texts: %v", tt.Texts())
 	}
 }
@@ -436,12 +447,12 @@ func TestSettingsWatchdogSectionAndSave(t *testing.T) {
 		t.Fatal("a zero watchdog must surface as a page error")
 	}
 
-	// A valid save persists as milliseconds and clears the dirty flag.
+	// A valid save persists as milliseconds and clears the dirty count.
 	state.streamIdleText = "45"
 	state.nonStreamIdleText = "120"
 	state.saveSettings()
-	if state.settingsError != "" || state.settingsDirty {
-		t.Fatalf("valid save failed: error %q dirty %v", state.settingsError, state.settingsDirty)
+	if state.settingsError != "" || state.dirtySettingsCount() > 0 {
+		t.Fatalf("valid save failed: error %q dirty %d", state.settingsError, state.dirtySettingsCount())
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

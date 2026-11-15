@@ -9,6 +9,8 @@ import (
 
 // modelsPage shows callable models as a card grid: every card carries the
 // mapping, the capabilities and the same dropdown actions the tables use.
+// The create buttons live in the page header (chrome.go pageActions); the
+// filter row keeps search, the capability facets and the provider scope.
 func (s *uiState) modelsPage(c *gui.Context) {
 	t := c.Theme()
 	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
@@ -20,18 +22,43 @@ func (s *uiState) modelsPage(c *gui.Context) {
 				// The catalogue is already in memory; filtering stays local, so
 				// typing never round-trips to the store or shows a spinner.
 				query := s.modelQuery
-				if gui.TextInput(c, &query).Width(220).Placeholder("对外名 / 上游名").Changed() {
+				if gui.TextInput(c, &query).Width(200).Placeholder("对外 ID 或上游名").Changed() {
 					s.modelQuery = query
 					s.filterModels()
 				}
+				// Capability facets with their whole-set counts.
+				facets := []string{"全部", "流式", "工具", "视觉"}
+				for _, facet := range facets {
+					if s.capChipButton(c, facet) {
+						s.modelCapFilter = defaultCapFilter(facet)
+						s.filterModels()
+					}
+				}
+				// Provider scope.
+				names := []string{"全部供应商"}
+				ids := []int64{0}
+				for _, p := range s.providers {
+					names = append(names, p.Name)
+					ids = append(ids, p.ID)
+				}
+				selected := s.modelProviderName(ids)
+				if gui.Select(c, &selected, names).Width(170).Changed() {
+					for i, name := range names {
+						if name == selected {
+							s.modelProviderFilter = ids[i]
+						}
+					}
+					s.filterModels()
+				}
 				gui.Spacer(c)
-				pill(c, fmt.Sprintf("%d 个", len(s.models)), t.TextMuted, t.TextMuted.Alpha(0.1))
-				if iconButton(c, iconPlus(), "添加模型").Clicked() {
-					s.openModelForm()
+				routable := 0
+				for _, m := range s.models {
+					if m.Routable {
+						routable++
+					}
 				}
-				if primaryIconButton(c, iconDownload(), "从上游拉取").Clicked() {
-					s.openDiscover()
-				}
+				gui.Text(c, fmt.Sprintf("%d 可路由 / %d", routable, len(s.models))).
+					FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
 			})
 
 			rows := s.models
@@ -50,9 +77,66 @@ func (s *uiState) modelsPage(c *gui.Context) {
 				for i, m := range rows {
 					s.modelCard(c, i, m)
 				}
+				// The trailing dashed tile keeps "add one more" one click away.
+				gui.Column(c).FillWidth().Children(func() {
+					dashedAction(c, "添加模型", "或从上游拉取目录", func() { s.openModelForm() })
+				})
 			})
 		})
 	})
+}
+
+// defaultCapFilter maps the chip label to its filter value; 全部 means none.
+func defaultCapFilter(facet string) string {
+	if facet == "全部" {
+		return ""
+	}
+	return facet
+}
+
+// capChipButton renders one capability facet with its whole-set count and
+// reports whether it was chosen.
+func (s *uiState) capChipButton(c *gui.Context, facet string) bool {
+	count := 0
+	for _, m := range s.modelsAll {
+		switch facet {
+		case "流式":
+			if m.SupportsStream {
+				count++
+			}
+		case "工具":
+			if m.SupportsTools {
+				count++
+			}
+		case "视觉":
+			if m.SupportsVision {
+				count++
+			}
+		default:
+			count++
+		}
+	}
+	label := facet + " " + fmtInt(int64(count))
+	active := s.modelCapFilter == defaultCapFilter(facet) ||
+		(facet == "全部" && s.modelCapFilter == "")
+	return facetChip(c, label, active)
+}
+
+// modelProviderName is the provider select's current label.
+func (s *uiState) modelProviderName(ids []int64) string {
+	for i, id := range ids {
+		if id == s.modelProviderFilter && i < len(ids) {
+			if i == 0 {
+				return "全部供应商"
+			}
+			for _, p := range s.providers {
+				if p.ID == id {
+					return p.Name
+				}
+			}
+		}
+	}
+	return "全部供应商"
 }
 
 // modelCard is one model of the grid: the names, the mapping, the capabilities
@@ -104,15 +188,32 @@ func (s *uiState) modelCard(c *gui.Context, index int, m admin.ModelView) {
 		}
 		gui.Text(c, context).FontSize(10).TextColor(t.TextMuted).SingleLine()
 
-		gui.Row(c).Gap(spS).Wrap().Children(func() {
+		gui.Row(c).Gap(spS).Wrap().AlignItems(gui.Center).Children(func() {
 			routablePill(c, m.Routable, "", false)
 			statusPill(c, m.Enabled, "已启用", "已停用", false)
+			if members := s.modelMemberCount(m.ID); members > 0 {
+				gui.Text(c, "成员 "+fmtInt(int64(members))).FontSize(fsLabel).
+					TextColor(t.TextMuted)
+			}
 		})
 		if !m.Routable && m.RoutableReason != "" {
 			reason := routableReasonLabel(m.RoutableReason)
-			gui.Text(c, reason).FontSize(10).TextColor(t.Warning).SingleLine().Tooltip(reason)
+			gui.Text(c, reason).FontSize(fsLabel).TextColor(t.Warning).SingleLine().Tooltip(reason)
 		}
 	})
+}
+
+// modelMemberCount counts the route models that include this model.
+func (s *uiState) modelMemberCount(modelID int64) int {
+	n := 0
+	for _, r := range s.routeModels {
+		for _, m := range r.Members {
+			if m.ModelID == modelID {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // modelActions is the dropdown of one model card.

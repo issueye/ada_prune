@@ -125,8 +125,8 @@ func (s *uiState) routeActions(c *gui.Context, index int, r store.RouteModel) {
 }
 
 // routeDialog is the create/edit modal. It lists every model of every provider
-// with a checkbox, so one route can span providers; priority decides the
-// failover order.
+// with a checkbox, so one route can span providers; the chain's order decides
+// the priority — up and down buttons move a member, no number typing.
 func (s *uiState) routeDialog(c *gui.Context) {
 	t := c.Theme()
 	title := "新建路由模型"
@@ -164,38 +164,57 @@ func (s *uiState) routeDialog(c *gui.Context) {
 			s.routeFormEnabled = enabled
 		})
 
+		// The failover chain: the selected members in try order. The pill shows
+		// the derived priority, the arrows move a member, the cross removes it.
 		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "成员模型").FontSize(11).Bold()
-			hintIcon(c, "成员模型", "可跨供应商选择；优先级数字越大越先尝试，失败自动切到下一个可用成员")
+			gui.Text(c, "成员顺序").FontSize(11).Bold()
+			hintIcon(c, "成员顺序", "越靠上越先尝试，失败自动切到下一个可用成员；优先级由位置自动派生")
 			pill(c, fmt.Sprintf("已选 %d", s.routeMemberCount()), t.Accent, t.Accent.Alpha(0.1))
 			gui.Spacer(c)
-			if gui.Button(c, "全选").FontSize(10).Padding(2, 8).Clicked() {
-				for _, draft := range s.routeFormMembers {
-					draft.Selected = true
-				}
-			}
 			if gui.Button(c, "清空").FontSize(10).Padding(2, 8).Clicked() {
-				for _, draft := range s.routeFormMembers {
-					draft.Selected = false
-				}
+				s.routeClearMembers()
 			}
 		})
+		if len(s.routeFormOrder) == 0 {
+			gui.Text(c, "还没有成员：在下方目录勾选模型，勾选顺序即主备顺序。").
+				FontSize(11).TextColor(t.TextMuted)
+		} else {
+			chainHeight := float32(len(s.routeFormOrder))*30 + 4
+			if chainHeight > 150 {
+				chainHeight = 150
+			}
+			gui.Scroll(c).Height(chainHeight).FillWidth().Children(func() {
+				gui.Column(c).FillWidth().Gap(2).Children(func() {
+					for i, id := range s.routeFormOrder {
+						s.routeChainRow(c, i, id)
+					}
+				})
+			})
+		}
 
+		// The catalogue: checking a model appends it to the chain.
+		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+			gui.Text(c, "可选模型").FontSize(11).Bold()
+			gui.Spacer(c)
+			if gui.Button(c, "全选").FontSize(10).Padding(2, 8).Clicked() {
+				s.routeSelectAll()
+			}
+		})
 		if len(s.models) == 0 {
 			emptyState(c, "还没有模型", "先到「模型」页添加模型，再回来创建路由模型")
 		} else {
 			// Keep the modal compact for a short catalogue and scroll only when
 			// the list would otherwise make it taller than the window allows.
-			listHeight := float32(len(s.models))*32 + 4
-			if listHeight > 300 {
-				listHeight = 300
+			listHeight := float32(len(s.models))*30 + 4
+			if listHeight > 240 {
+				listHeight = 240
 			}
 			gui.Scroll(c).Height(listHeight).FillWidth().Children(func() {
 				gui.Column(c).FillWidth().Gap(2).Children(func() {
 					for _, m := range s.models {
 						draft := s.routeFormMembers[m.ID]
 						if draft == nil {
-							draft = &routeMemberDraft{Priority: "0", Weight: 1, Enabled: true}
+							draft = &routeMemberDraft{Weight: 1, Enabled: true}
 							s.routeFormMembers[m.ID] = draft
 						}
 						s.routeMemberRowForm(c, m, draft)
@@ -220,19 +239,82 @@ func (s *uiState) routeDialog(c *gui.Context) {
 	})
 }
 
-// routeMemberRowForm is one selectable model row: the checkbox, which provider
-// it belongs to, and its priority when selected.
+// routeChainRow is one member of the failover chain: the derived priority, the
+// provider and model, the up/down movers and the remove cross. The arrows
+// disable at the ends, so the order is always a single clean swap away.
+func (s *uiState) routeChainRow(c *gui.Context, index int, modelID int64) {
+	t := c.Theme()
+	draft := s.routeFormMembers[modelID]
+	m := s.modelByID(modelID)
+	if draft == nil || m == nil {
+		return
+	}
+	gui.Row(c).Key(fmt.Sprintf("chain-%d", modelID)).FillWidth().Padding(3, 8).Radius(7).
+		Gap(spS).AlignItems(gui.Center).Background(t.SurfaceHover).Children(func() {
+		pill(c, fmt.Sprintf("P%d", len(s.routeFormOrder)-index), t.Accent, t.Accent.Alpha(0.12))
+		gui.Text(c, m.ProviderName).FontSize(fsLabel).TextColor(t.TextMuted).Width(96).SingleLine()
+		gui.Text(c, m.PublicName).FontSize(fsBody).Grow(1).SingleLine().Tooltip(m.PublicName)
+		if !draft.Enabled {
+			pill(c, "成员停用", t.Warning, t.Warning.Alpha(0.12))
+		}
+		up := gui.Button(c, "").Padding(1, 4)
+		up.Children(func() {
+			gui.Icon(c, iconChevronUp()).FontSize(13).TextColor(t.TextMuted).Label("上移 " + m.PublicName)
+		})
+		if index == 0 {
+			up.Disabled(true)
+		}
+		if up.Clicked() {
+			s.routeMoveMember(modelID, true)
+		}
+		down := gui.Button(c, "").Padding(1, 4)
+		down.Children(func() {
+			gui.Icon(c, iconChevronDown()).FontSize(13).TextColor(t.TextMuted).Label("下移 " + m.PublicName)
+		})
+		if index == len(s.routeFormOrder)-1 {
+			down.Disabled(true)
+		}
+		if down.Clicked() {
+			s.routeMoveMember(modelID, false)
+		}
+		remove := gui.Button(c, "").Padding(1, 4)
+		remove.Children(func() {
+			gui.Icon(c, iconClose()).FontSize(13).TextColor(t.Danger).Label("移出 " + m.PublicName)
+		})
+		if remove.Clicked() {
+			s.routeToggleMember(modelID, false)
+		}
+	})
+}
+
+// routeMemberRowForm is one selectable catalogue row: the checkbox adds or
+// removes the model from the chain; no number field — the chain's order is the
+// priority.
 func (s *uiState) routeMemberRowForm(c *gui.Context, m admin.ModelView, draft *routeMemberDraft) {
 	t := c.Theme()
 	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
 		// The prefix keeps the checkbox label distinct from the card's member
 		// text behind the modal; the page and the dialog can show the same id.
+		before := draft.Selected
 		gui.Checkbox(c, &draft.Selected, "选择 "+m.PublicName)
-		gui.Text(c, m.ProviderName).FontSize(10).TextColor(t.TextMuted).Width(96).SingleLine()
-		gui.Spacer(c)
+		gui.Text(c, m.ProviderName).FontSize(fsLabel).TextColor(t.TextMuted).Width(96).SingleLine()
 		if draft.Selected {
-			gui.Text(c, "优先级").FontSize(10).TextColor(t.TextMuted)
-			gui.TextInput(c, &draft.Priority).Width(64).Placeholder("0")
+			gui.Spacer(c)
+			pill(c, "已加入", t.Success, t.Success.Alpha(0.1))
+		}
+		_ = t
+		if draft.Selected != before {
+			s.routeToggleMember(m.ID, draft.Selected)
 		}
 	})
+}
+
+// modelByID finds one catalogue model.
+func (s *uiState) modelByID(id int64) *admin.ModelView {
+	for i := range s.models {
+		if s.models[i].ID == id {
+			return &s.models[i]
+		}
+	}
+	return nil
 }

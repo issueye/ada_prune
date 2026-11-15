@@ -13,16 +13,33 @@ import (
 // catalogue, so typing filters in memory with no round trip.
 func (s *uiState) filterModels() {
 	query := strings.ToLower(strings.TrimSpace(s.modelQuery))
-	if query == "" {
-		s.models = s.modelsAll
-		return
-	}
 	out := make([]admin.ModelView, 0, len(s.modelsAll))
 	for _, m := range s.modelsAll {
-		if strings.Contains(strings.ToLower(m.PublicName), query) ||
-			strings.Contains(strings.ToLower(m.UpstreamName), query) {
-			out = append(out, m)
+		if query != "" &&
+			!strings.Contains(strings.ToLower(m.PublicName), query) &&
+			!strings.Contains(strings.ToLower(m.UpstreamName), query) {
+			continue
 		}
+		// The capability chips narrow the grid the way the design's filter row
+		// reads: one facet at a time, the counts computed from the whole set.
+		switch s.modelCapFilter {
+		case "流式":
+			if !m.SupportsStream {
+				continue
+			}
+		case "工具":
+			if !m.SupportsTools {
+				continue
+			}
+		case "视觉":
+			if !m.SupportsVision {
+				continue
+			}
+		}
+		if s.modelProviderFilter > 0 && m.ProviderID != s.modelProviderFilter {
+			continue
+		}
+		out = append(out, m)
 	}
 	s.models = out
 }
@@ -45,7 +62,7 @@ func (s *uiState) deleteModel(index int) {
 	}
 	id := rows[index].ID
 	name := rows[index].PublicName
-	s.confirm("删除模型 "+name+"？",
+	s.confirm("删除模型「"+name+"」？",
 		"客户端将无法再用这个模型 ID 发起请求。若它仍是某个路由模型的成员，删除会被服务端拒绝。此操作不可撤销。",
 		"删除", func() {
 			s.run("删除模型", func() error {

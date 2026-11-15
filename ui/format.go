@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strconv"
 )
 
 // fmtInt renders an integer with thousands separators.
@@ -51,13 +52,20 @@ func fmtDuration(ms int64) string {
 
 // fmtTokens renders a token count compactly.
 func fmtTokens(v int64) string {
+	value, unit := fmtTokensParts(v)
+	return value + unit
+}
+
+// fmtTokensParts splits a token count into numeral and unit, the way the KPI
+// band renders 8.72 with a small M beside it.
+func fmtTokensParts(v int64) (string, string) {
 	switch {
 	case v >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(v)/1_000_000)
+		return strconv.FormatFloat(float64(v)/1_000_000, 'f', 1, 64), "M"
 	case v >= 1_000:
-		return fmt.Sprintf("%.1fK", float64(v)/1_000)
+		return strconv.FormatFloat(float64(v)/1_000, 'f', 1, 64), "K"
 	default:
-		return fmt.Sprintf("%d", v)
+		return strconv.FormatInt(v, 10), ""
 	}
 }
 

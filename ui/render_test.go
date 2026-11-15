@@ -205,7 +205,7 @@ func TestRenderPages(t *testing.T) {
 	writePNG(t, tt, filepath.Join(out, "models-edit.png"))
 	state.modelFormOpen = false
 
-	// The route form with two checked members and their priorities.
+	// The route form with two members chained: the first checked sits on top.
 	state.page = "/route-models"
 	if err := state.refresh(); err != nil {
 		t.Fatalf("refresh routes: %v", err)
@@ -213,10 +213,8 @@ func TestRenderPages(t *testing.T) {
 	state.openRouteForm()
 	state.routeFormName = "fast-mixture"
 	if len(state.models) > 1 {
-		state.routeFormMembers[state.models[0].ID].Selected = true
-		state.routeFormMembers[state.models[0].ID].Priority = "2"
-		state.routeFormMembers[state.models[1].ID].Selected = true
-		state.routeFormMembers[state.models[1].ID].Priority = "1"
+		state.routeToggleMember(state.models[0].ID, true)
+		state.routeToggleMember(state.models[1].ID, true)
 	}
 	tt.Frame()
 	writePNG(t, tt, filepath.Join(out, "route-form.png"))
@@ -241,6 +239,13 @@ func TestRenderPages(t *testing.T) {
 	tt.Frame()
 	writePNG(t, tt, filepath.Join(out, "sidebar-collapsed.png"))
 	state.sidebarCollapsed = false
+
+	// The toast stack: a success and a failure pinned to the top-right corner.
+	// Last, because the failure shows until closed and would linger elsewhere.
+	state.flash("探活成功 (536ms)", false)
+	state.flash("上游探活失败 · OpenAI 主号：401 invalid_api_key", true)
+	tt.Frame()
+	writePNG(t, tt, filepath.Join(out, "toasts.png"))
 }
 
 // writePNG saves the current frame.

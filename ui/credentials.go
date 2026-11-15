@@ -13,17 +13,6 @@ func (s *uiState) credentialsPage(c *gui.Context) {
 		gui.Column(c).FillWidth().Padding(32, spL, spL, 32).Gap(spM).Children(func() {
 			s.errorLine(c)
 
-			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-				pill(c, fmt.Sprintf("%d 个", len(s.credentials)), t.TextMuted, t.TextMuted.Alpha(0.1))
-				gui.Spacer(c)
-				if iconButton(c, iconRefresh(), "刷新额度").Clicked() {
-					s.run("刷新额度", func() error {
-						_, err := s.app.Admin.RefreshAllUsage(s.ctx())
-						return err
-					})
-				}
-			})
-
 			rows := s.credentials
 			if len(rows) == 0 {
 				card(c, func() {
@@ -43,8 +32,16 @@ func (s *uiState) credentialsPage(c *gui.Context) {
 				}
 				return i
 			}
+			compact := false
+			if w, _ := c.Size(); w < 1256 {
+				// The full seven-column set needs ~944 DIPs of table; below
+				// this width it would clip the fixed action column, so the
+				// mask and the pin flag move out (both live in the detail
+				// panel below).
+				compact = true
+			}
 			card(c, func() {
-				gui.Table(c, &s.credTable, []gui.TableColumn{
+				cols := []gui.TableColumn{
 					{Title: "名称", Width: 200},
 					{Title: "供应商", Width: 190},
 					{Title: "密钥", Width: 210},
@@ -52,20 +49,35 @@ func (s *uiState) credentialsPage(c *gui.Context) {
 					{Title: "固定", Width: 80},
 					{Title: "最近使用"},
 					{Title: "操作", Width: 84, Fixed: true, Align: gui.Center},
-				}, len(rows), func(row, col int) {
+				}
+				if compact {
+					cols = []gui.TableColumn{
+						{Title: "名称"},
+						{Title: "供应商", Width: 150},
+						{Title: "状态", Width: 110},
+						{Title: "最近使用"},
+						{Title: "操作", Width: 84, Fixed: true, Align: gui.Center},
+					}
+				}
+				gui.Table(c, &s.credTable, cols, len(rows), func(row, col int) {
 					if row < 0 || row >= len(rows) {
 						return
 					}
 					entry := rows[row]
 					selected := row == s.credSel
 					primary, secondary := rowColors(c, selected)
-					switch col {
+					data := col
+					if compact {
+						data = []int{0, 1, 3, 5, 6}[col]
+					}
+					switch data {
 					case 0:
-						gui.Text(c, entry.Name).FontSize(11).TextColor(primary).SingleLine()
+						gui.Text(c, entry.Name).FontSize(fsBody).TextColor(primary).SingleLine()
 					case 1:
-						gui.Text(c, entry.ProviderName).FontSize(11).TextColor(secondary).SingleLine()
+						gui.Text(c, entry.ProviderName).FontSize(fsBody).TextColor(secondary).SingleLine()
 					case 2:
-						gui.Text(c, entry.SecretMask).FontSize(11).TextColor(secondary).SingleLine()
+						gui.Text(c, entry.SecretMask).FontSize(fsBody).Font(monoFamily).
+							TextColor(secondary).SingleLine()
 					case 3:
 						credentialPill(c, entry, selected)
 					case 4:
@@ -73,14 +85,14 @@ func (s *uiState) credentialsPage(c *gui.Context) {
 							fg, bg := pillTone(c, selected, t.Accent)
 							pill(c, "已固定", fg, bg)
 						} else {
-							gui.Text(c, "-").FontSize(11).TextColor(secondary)
+							gui.Text(c, "-").FontSize(fsBody).TextColor(secondary)
 						}
 					case 5:
 						last := "-"
 						if entry.LastUsedAt != nil {
-							last = formatTime(*entry.LastUsedAt)
+							last = relativeTime(*entry.LastUsedAt)
 						}
-						gui.Text(c, last).FontSize(11).TextColor(secondary)
+						gui.Text(c, last).FontSize(fsBody).TextColor(secondary)
 					case 6:
 						s.credentialRowActions(c, row, entry)
 					}

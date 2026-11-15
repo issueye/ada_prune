@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/egoist/mygo"
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/admin"
@@ -8,15 +11,8 @@ import (
 	"github.com/learningdog1/ada_prune/internal/gateway"
 	"github.com/learningdog1/ada_prune/internal/provider"
 	"github.com/learningdog1/ada_prune/internal/store"
-	"time"
 )
 
-// uiState is the window's state. The view reads it on the main thread only;
-// background work posts changes through Window.Update.
-// uiState is the window's state. The view reads it on the main thread only;
-// background work posts changes through Window.Update.
-// uiState is the window's state. The view reads it on the main thread only;
-// background work posts changes through Window.Update.
 // uiState is the window's state. The view reads it on the main thread only;
 // background work posts changes through Window.Update.
 type uiState struct {
@@ -25,12 +21,19 @@ type uiState struct {
 
 	page    string
 	loading bool
-	status  string
-	isErr   bool
+	// toastSeq numbers the toasts flash queues; toastQueue holds the ones the
+	// view has not handed to the window's toast stack yet, and lastToast keeps
+	// the newest for the view tests.
+	toastSeq   uint64
+	toastQueue []gui.Toast
+	lastToast  gui.Toast
 
 	overview admin.Overview
 	status2  admin.Status
 	pageErr  string
+	// failed7d is the dashboard's 7-day failed-request count, the base of the
+	// availability line under the health card.
+	failed7d int64
 
 	providers   []admin.ProviderView
 	models      []admin.ModelView
@@ -64,12 +67,23 @@ type uiState struct {
 	usageGroup  string
 	usageRange  string
 	modelQuery  string
+	// The model page's facet filters: one capability chip and one provider.
+	modelCapFilter      string
+	modelProviderFilter int64
 
 	// Forms.
-	newKeyName    string
-	createdToken  string
-	settingsDirty bool
+	createdToken string
+	// The client-key create dialog: name and optional quota (token count).
+	keyFormOpen  bool
+	keyFormName  string
+	keyFormQuota string
+	keyFormError string
+	// settingsError is the save-time error of the settings page; field-level
+	// problems live in settingsFieldError instead.
 	settingsError string
+	// settingsBase snapshots the loaded field texts, so the dirty pill counts
+	// the fields the user actually changed.
+	settingsBase map[string]string
 
 	// Destructive-action confirmation. confirmAction runs only when the
 	// dialog's confirm button is chosen; Escape or Cancel drops it.
@@ -151,7 +165,9 @@ type uiState struct {
 	modelFormSaving      bool
 
 	// Route model form: a public name plus the models it aggregates. Members
-	// may come from different providers; the order is set per member.
+	// may come from different providers; the chain order decides the priority
+	// (the top member is tried first), so the form keeps an explicit order
+	// instead of per-member number fields.
 	routeFormOpen     bool
 	routeFormIsNew    bool
 	routeFormID       int64
@@ -160,6 +176,7 @@ type uiState struct {
 	routeFormRemark   string
 	routeFormEnabled  bool
 	routeFormMembers  map[int64]*routeMemberDraft
+	routeFormOrder    []int64
 	routeFormError    string
 	routeFormSaving   bool
 
@@ -183,25 +200,26 @@ type uiState struct {
 	// Watchdog timeouts in seconds; the config stores milliseconds.
 	streamIdleText    string
 	nonStreamIdleText string
+	// The rest of the editable settings, all text fields so invalid input is
+	// reported before it reaches the service. Seconds fields divide the
+	// config's milliseconds; allowAnonymous is the one checkbox.
+	keepAliveText    string
+	maxBodyText      string
+	allowAnonymous   bool
+	logFileText      string
+	modelRefreshText string
+	usageRefreshText string
+	driftCheckText   string
+	idleSweepText    string
 	// settingsSection is the left-hand category the settings page shows.
 	settingsSection string
 }
 
-// routeMemberDraft is one model row of the route form. Priority stays text so
-// invalid input is reported before it reaches the service; weight is preserved
-// from an existing member because the desktop form does not edit it.
-// routeMemberDraft is one model row of the route form. Priority stays text so
-// invalid input is reported before it reaches the service; weight is preserved
-// from an existing member because the desktop form does not edit it.
-// routeMemberDraft is one model row of the route form. Priority stays text so
-// invalid input is reported before it reaches the service; weight is preserved
-// from an existing member because the desktop form does not edit it.
-// routeMemberDraft is one model row of the route form. Priority stays text so
-// invalid input is reported before it reaches the service; weight is preserved
-// from an existing member because the desktop form does not edit it.
+// routeMemberDraft is one model row of the route form. Weight is preserved
+// from an existing member because the desktop form does not edit it; the
+// chain order (routeFormOrder) decides the priority, so no number field exists.
 type routeMemberDraft struct {
 	Selected bool
-	Priority string
 	Weight   int
 	Enabled  bool
 }
@@ -288,12 +306,6 @@ var pageTitles = map[string]pageTitle{
 
 // navItem is one sidebar entry. Icon is the stroke glyph beside the label;
 // it is a lazy parse so the SVGs build on first draw, not at init.
-// navItem is one sidebar entry. Icon is the stroke glyph beside the label;
-// it is a lazy parse so the SVGs build on first draw, not at init.
-// navItem is one sidebar entry. Icon is the stroke glyph beside the label;
-// it is a lazy parse so the SVGs build on first draw, not at init.
-// navItem is one sidebar entry. Icon is the stroke glyph beside the label;
-// it is a lazy parse so the SVGs build on first draw, not at init.
 type navItem struct {
 	Path  string
 	Label string
@@ -346,6 +358,9 @@ type lists struct {
 	logs        store.LogsPage
 	usage       store.UsagePage
 	usageDaily  store.UsagePage
+	// failed7d counts the window's 4xx+5xx rows for the dashboard's
+	// availability line; usage_daily does not track errors.
+	failed7d int64
 }
 
 // reload fetches the current page with the header spinner.
@@ -359,8 +374,6 @@ type lists struct {
 
 // onPageChange loads the page the user just chose.
 func (s *uiState) onPageChange() {
-	s.status = ""
-	s.isErr = false
 	// The log tail restarts at its newest page on every fresh visit.
 	s.logPage = 1
 	if s.page != "/keys" {
@@ -376,12 +389,6 @@ func (s *uiState) onPageChange() {
 
 // navigate switches pages programmatically — shortcuts, the palette, in-page
 // links — and loads the target, the same path a sidebar click takes.
-// navigate switches pages programmatically — shortcuts, the palette, in-page
-// links — and loads the target, the same path a sidebar click takes.
-// navigate switches pages programmatically — shortcuts, the palette, in-page
-// links — and loads the target, the same path a sidebar click takes.
-// navigate switches pages programmatically — shortcuts, the palette, in-page
-// links — and loads the target, the same path a sidebar click takes.
 func (s *uiState) navigate(path string) {
 	if path == s.page {
 		return
@@ -390,12 +397,6 @@ func (s *uiState) navigate(path string) {
 	s.onPageChange()
 }
 
-// navItems flattens the sidebar groups in display order; the number shortcuts
-// and the palette both address pages by this order.
-// navItems flattens the sidebar groups in display order; the number shortcuts
-// and the palette both address pages by this order.
-// navItems flattens the sidebar groups in display order; the number shortcuts
-// and the palette both address pages by this order.
 // navItems flattens the sidebar groups in display order; the number shortcuts
 // and the palette both address pages by this order.
 func navItems() []navItem {
@@ -408,23 +409,11 @@ func navItems() []navItem {
 
 // dialogOpen reports whether a modal or confirmation covers the window: window
 // shortcuts must not act on the page underneath it.
-// dialogOpen reports whether a modal or confirmation covers the window: window
-// shortcuts must not act on the page underneath it.
-// dialogOpen reports whether a modal or confirmation covers the window: window
-// shortcuts must not act on the page underneath it.
-// dialogOpen reports whether a modal or confirmation covers the window: window
-// shortcuts must not act on the page underneath it.
 func (s *uiState) dialogOpen() bool {
 	return s.formOpen || s.modelFormOpen || s.discoverOpen || s.routeFormOpen ||
-		s.paletteOpen || s.confirmOpen
+		s.paletteOpen || s.confirmOpen || s.keyFormOpen
 }
 
-// confirm asks before a destructive action runs. The label names the confirm
-// button (删除, 轮换, …); Escape or Cancel drops the action.
-// confirm asks before a destructive action runs. The label names the confirm
-// button (删除, 轮换, …); Escape or Cancel drops the action.
-// confirm asks before a destructive action runs. The label names the confirm
-// button (删除, 轮换, …); Escape or Cancel drops the action.
 // confirm asks before a destructive action runs. The label names the confirm
 // button (删除, 轮换, …); Escape or Cancel drops the action.
 func (s *uiState) confirm(title, message, label string, action func()) {
@@ -435,39 +424,27 @@ func (s *uiState) confirm(title, message, label string, action func()) {
 	s.confirmAction = action
 }
 
-// filterModels applies the search box locally: the page holds the whole
-// catalogue, so typing filters in memory with no round trip.
-
-// logTotalPages is the page count of the current log filter and page size, at
-// least one.
-
-// setLogPageSize adopts a chosen page size and returns to the first page, so
-// the new window always opens on the newest rows.
-
-// moveLogPage flips to the given log page (1-based) and reloads. The pager
-// disables out-of-range moves, but the clamp stays as a guard.
-
-// usageFrom is the inclusive start day of the selected window; empty means all
-// time. The store buckets by UTC day, so the window is computed in UTC too.
-
-// usageRangeDays is the window length in days, zero for all time.
-
-// flash shows a transient status pill in the header.
+// flash reports an action's outcome as a toast, tiered the way the design
+// spec asks: a success shows for three seconds and goes away by itself, a
+// failure stays until its close button — an upstream failure must not be able
+// to flash by unnoticed. The toast stack itself is the window's overlay, so
+// nothing on the page has to reserve room for feedback.
 func (s *uiState) flash(message string, isErr bool) {
-	s.status = message
-	s.isErr = isErr
-	if s.win == nil {
-		return
+	s.toastSeq++
+	toast := gui.Toast{
+		ID:    fmt.Sprintf("toast-%d", s.toastSeq),
+		Title: message,
+		Type:  "success",
 	}
-	win := s.win
-	go func() {
-		time.Sleep(3 * time.Second)
-		win.Update(func() {
-			if s.status == message {
-				s.status = ""
-			}
-		})
-	}()
+	if isErr {
+		toast.Type = "error"
+		// Until closed: the failure never clears itself.
+		toast.Timeout = -1
+	} else {
+		toast.Timeout = 3 * time.Second
+	}
+	s.toastQueue = append(s.toastQueue, toast)
+	s.lastToast = toast
 }
 
 // ---- actions ----

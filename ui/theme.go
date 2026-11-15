@@ -67,3 +67,29 @@ func railColor(t *gui.Theme) gui.Color {
 	}
 	return gui.Hex("#ECE9E0")
 }
+
+// The "松针 / 纸 v0.3" type scale: one step per role, sized once so a page
+// never invents its own weight. Values follow the visual spec (22/650 page
+// title, 15/650 section, 13 card title, 11 body, 10 label, 27 KPI numeral).
+const (
+	fsPage    float32 = 22
+	fsSection float32 = 15
+	fsCard    float32 = 13
+	fsBody    float32 = 11
+	fsLabel   float32 = 10
+	fsKPI     float32 = 27
+)
+
+// monoFamily is the family name every platform resolves to its monospace
+// face; the KPI numerals and table numbers use it so digits align.
+const monoFamily = "monospace"
+
+// infoTone is the "信息" semantic blue of the design system: distinct from the
+// pine accent, used for informational chips (流式, SSE) only. The theme struct
+// has no slot for it, so it derives from Dark like railColor does.
+func infoTone(t *gui.Theme) gui.Color {
+	if t.Dark {
+		return gui.Hex("#7FB0DC")
+	}
+	return gui.Hex("#2F5F8F")
+}

@@ -188,7 +188,10 @@ func New(opts Options) (*App, error) {
   `key_hash` 仍用于数据面校验；旧库升级后该列为 NULL，轮换一次即补齐；
   明文只经 `admin.Service.RevealClientKey` 出口，不提供 HTTP 路由；
 - `credentials.status`：`exhausted` 由额度策略写入（只有 `active` 参与路由）；
-- `settings` 里固定键 `route_pinned_credential_id` 存人工固定的凭据。
+- `settings` 里固定键 `route_pinned_credential_id` 存人工固定的凭据；
+- `usage_daily.day`：**服务器本地日历日**（`YYYY-MM-DD`），与 `admin.Overview`
+  的「今日」（本地零点起）同一口径；`/admin/api/usage` 的 `from/to` 也按本地日解释。
+  日桶若用 UTC，东八区凌晨的请求会落进「昨日」桶，桌面端「对比昨日」就会读错行。
 
 ## 7. 数据面内核（`internal/gateway`）
 

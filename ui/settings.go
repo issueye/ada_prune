@@ -3,87 +3,71 @@ package ui
 import (
 	"fmt"
 	gui "github.com/egoist/mygo/ui"
+	"strconv"
+	"strings"
 )
 
 // settingsPage edits the runtime configuration: the categories on the left,
-// the chosen one's fields on the right.
+// the chosen one's fields on the right. Save, reload and the dirty pill live
+// in the page header (chrome.go's pageActions) — a button below the fold is a
+// button that never gets pressed.
 func (s *uiState) settingsPage(c *gui.Context) {
-	t := c.Theme()
 	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
 		gui.Column(c).FillWidth().Padding(32, spL, spL, 32).Gap(spM).Children(func() {
 			s.errorLine(c)
 
-			gui.Row(c).FillWidth().AlignItems(gui.Start).Gap(spL).Children(func() {
-				// Left: the categories. 环境 appears only when the environment
-				// actually pins keys, like its panel used to.
-				gui.Column(c).Width(150).Gap(1).Children(func() {
-					for _, section := range s.settingsSections() {
-						s.settingsSectionRow(c, section)
-					}
-				})
-
-				// Right: the chosen section. Save stays at the top — a button
-				// below the fold is a button that never gets pressed.
-				gui.Column(c).Grow(1).Gap(spM).Children(func() {
-					gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-						if gui.PrimaryButton(c, "保存").Clicked() {
-							s.saveSettings()
-						}
-						if gui.Button(c, "重新载入").Clicked() {
-							s.settingsDirty = false
-							s.settingsError = ""
-							s.reload()
-						}
-						if s.settingsDirty {
-							pill(c, "未保存", t.Warning, t.Warning.Alpha(0.12))
+			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
+				// Left: the categories with their field counts, the way the
+				// design's 设置分类 card reads.
+				gui.Column(c).Width(180).Gap(spM).Children(func() {
+					card(c, func() {
+						gui.Text(c, "设置分类").FontSize(fsCard).Bold()
+						gui.Divider(c)
+						for _, section := range s.settingsSections() {
+							s.settingsSectionRow(c, section)
 						}
 					})
-					if s.settingsError != "" {
-						gui.Row(c).FillWidth().Padding(8, 12).Radius(8).
-							Background(t.Danger.Alpha(0.1)).Children(func() {
-							gui.Text(c, s.settingsError).FontSize(11).TextColor(t.Danger)
-						})
-					}
+				})
 
-					switch s.settingsSection {
-					case "协议":
-						s.settingsProtocolSection(c)
-					case "看门狗":
-						s.settingsWatchdogSection(c)
-					case "日志":
-						s.settingsLogSection(c)
-					case "环境":
-						s.settingsEnvSection(c)
-					default:
-						s.settingsServerSection(c)
-					}
-
-					gui.Text(c, "配置文件: "+s.settings.ConfigPath).FontSize(10).
-						TextColor(t.TextMuted).SingleLine().Tooltip(s.settings.ConfigPath)
+				// Right: the chosen section's form plus its effect table and,
+				// when something changed, the diff preview.
+				gui.Column(c).Grow(1).Gap(spM).Children(func() {
+					s.settingsSectionCard(c)
+					s.settingsEffectCard(c)
+					s.settingsDiffCard(c)
 				})
 			})
 		})
 	})
 }
 
-// settingsSections lists the settings page's categories; 环境 joins only when
-// the environment pins configuration keys.
-func (s *uiState) settingsSections() []string {
-	sections := []string{"服务", "协议", "看门狗", "日志"}
+// settingsSection is one category of the settings page: its name and how many
+// editable fields it holds.
+type settingsSection struct {
+	Name  string
+	Count int
+}
+
+// settingsSections lists the settings page's categories in order; 环境 joins
+// only when the environment pins configuration keys.
+func (s *uiState) settingsSections() []settingsSection {
+	sections := []settingsSection{
+		{"服务", 4}, {"协议", 3}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 2},
+	}
 	if len(s.settings.EnvPinned) > 0 {
-		sections = append(sections, "环境")
+		sections = append(sections, settingsSection{"环境", len(s.settings.EnvPinned)})
 	}
 	return sections
 }
 
-// settingsSectionRow is one entry of the settings page's left column.
-func (s *uiState) settingsSectionRow(c *gui.Context, section string) {
+// settingsSectionRow is one entry of the category card.
+func (s *uiState) settingsSectionRow(c *gui.Context, section settingsSection) {
 	t := c.Theme()
-	selected := s.settingsSection == section
-	row := gui.Row(c.Key("settings-"+section)).FillWidth().Padding(0, 10).Height(30).
+	selected := s.settingsSection == section.Name
+	row := gui.Row(c.Key("settings-"+section.Name)).FillWidth().Padding(0, 10).Height(30).
 		Radius(7).Gap(spS).AlignItems(gui.Center).Focusable().Cursor(gui.CursorPointer)
 	if selected {
-		row.Background(t.Surface).Shadow(0, 1, 2, 0, gui.RGBA(0, 0, 0, 0.05))
+		row.Background(t.SurfaceHover).Border(1, t.Border)
 	} else if row.Hovered() {
 		row.Background(t.SurfaceHover)
 	}
@@ -96,89 +80,371 @@ func (s *uiState) settingsSectionRow(c *gui.Context, section string) {
 		if selected {
 			bar.Background(t.Accent)
 		}
-		gui.Text(c, section).FontSize(12).TextColor(labelColor).SingleLine()
+		gui.Text(c, section.Name).FontSize(12).TextColor(labelColor).SingleLine()
+		gui.Spacer(c)
+		gui.Text(c, strconv.Itoa(section.Count)).FontSize(fsLabel).Font(monoFamily).
+			TextColor(t.TextMuted)
 	})
 	if row.Clicked() || row.Shortcut(0, gui.KeyEnter) || row.Shortcut(0, gui.KeySpace) {
-		if s.settingsSection != section {
-			s.settingsSection = section
-		}
+		s.settingsSection = section.Name
 	}
 }
 
-// settingsServerSection holds the listener fields; host and port need a
-// restart, the in-flight cap does not.
-func (s *uiState) settingsServerSection(c *gui.Context) {
-	panel(c, "服务", func() {
-		fieldWith(c, "监听地址", "改动需重启生效", func() {
-			if gui.TextInput(c, &s.hostText).Width(220).Changed() {
-				s.settingsDirty = true
+// settingsSectionCard renders the chosen category's fields in a two-column
+// grid; a field's hint sits under it, its live validation error under that.
+func (s *uiState) settingsSectionCard(c *gui.Context) {
+	t := c.Theme()
+	card(c, func() {
+		section := s.settingsSection
+		if section == "" {
+			section = "服务"
+		}
+		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
+			gui.Text(c, section).FontSize(fsCard).Bold()
+			gui.Text(c, s.sectionSubtitle(section)).FontSize(fsLabel).TextColor(t.TextMuted)
+		})
+		gui.Divider(c)
+
+		switch section {
+		case "协议":
+			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+				s.fieldDefaultModel(c)
+				s.fieldMaxBody(c)
+				s.fieldAllowAnonymous(c)
+			})
+			s.fieldBanner(c, "请求体上限与监听参数在进程启动时读取，保存后需重启网关。")
+		case "看门狗":
+			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+				s.fieldStreamIdle(c)
+				s.fieldNonStreamIdle(c)
+			})
+			s.fieldBanner(c, "保存后立即对新的上游请求生效，无需重启。")
+		case "日志":
+			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+				s.fieldLogLevel(c)
+				s.fieldRetention(c)
+				s.fieldLogFile(c)
+			})
+		case "上游":
+			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+				s.fieldModelRefresh(c)
+				s.fieldUsageRefresh(c)
+				s.fieldDriftCheck(c)
+			})
+			s.fieldBanner(c, "刷新间隔只被实现了对应能力的适配器遵循；保存后立即生效。")
+		case "数据":
+			s.readOnlyRow(c, "数据目录", s.settings.DataDir)
+			s.readOnlyRow(c, "配置文件", s.settings.ConfigPath)
+		case "环境":
+			for _, key := range s.settings.EnvPinned {
+				gui.Row(c).FillWidth().Padding(6, 0).Gap(spM).AlignItems(gui.Center).Children(func() {
+					gui.Icon(c, iconClose()).FontSize(11).TextColor(t.Warning).Label("环境变量钉住")
+					gui.Text(c, key).FontSize(fsBody).Font(monoFamily)
+					gui.Text(c, "由环境变量提供，界面上的修改会被忽略。").FontSize(fsLabel).
+						TextColor(t.TextMuted).Grow(1)
+				})
+			}
+		default:
+			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+				s.fieldHost(c)
+				s.fieldPort(c)
+				s.fieldKeepAlive(c)
+				s.fieldMaxInflight(c)
+			})
+			s.fieldBanner(c, "重启提示：host / port / keep-alive / 在途上限改动需重启网关；保存后页脚地址仍以实际绑定为准。")
+		}
+	})
+}
+
+// sectionSubtitle is the one-line summary a section card opens with.
+func (s *uiState) sectionSubtitle(section string) string {
+	switch section {
+	case "协议":
+		return "模型解析、请求体与匿名访问"
+	case "看门狗":
+		return "上游空闲超时"
+	case "日志":
+		return "级别、保留与文件"
+	case "上游":
+		return "后台刷新间隔"
+	case "数据":
+		return "只读：数据与配置的位置"
+	default:
+		return "监听地址、端口与并发上限"
+	}
+}
+
+// settingsField is one editable field: label with its hint icon, the control,
+// then the hint below (the design moved hints out of tooltips-only) and the
+// live error under that.
+func settingsField(c *gui.Context, label, hint string, control func(), err string) {
+	t := c.Theme()
+	gui.Column(c).FillWidth().Gap(4).Children(func() {
+		gui.Row(c).Gap(spXS).AlignItems(gui.Center).Children(func() {
+			gui.Text(c, label).FontSize(fsBody)
+			if hint != "" {
+				hintIcon(c, label, hint)
 			}
 		})
-		fieldWith(c, "端口", "改动需重启生效", func() {
-			if gui.TextInput(c, &s.portText).Width(120).Changed() {
-				s.settingsDirty = true
-			}
-		})
-		fieldWith(c, "在途上限", "0 表示不限", func() {
-			if gui.TextInput(c, &s.maxInflightTxt).Width(120).Changed() {
-				s.settingsDirty = true
+		control()
+		if err != "" {
+			gui.Row(c).Gap(3).AlignItems(gui.Center).Children(func() {
+				gui.Icon(c, iconWarning()).FontSize(10).TextColor(t.Danger).Label(label + "错误")
+				gui.Text(c, err).FontSize(fsLabel).TextColor(t.Danger)
+			})
+			return
+		}
+		if hint != "" {
+			gui.Text(c, hint).FontSize(fsLabel).TextColor(t.TextMuted)
+		}
+	})
+}
+
+// settingsInput is the text control of a settings field: full width, mono for
+// numbers, and a danger border while its live check fails.
+func settingsInput(c *gui.Context, value *string, err string) gui.Element {
+	in := gui.TextInput(c, value).FillWidth()
+	if err != "" {
+		in = in.Border(1, c.Theme().Danger)
+	}
+	return in.Font(monoFamily)
+}
+
+// fieldBanner is the section's footnote: the restart / effect sentence.
+func (s *uiState) fieldBanner(c *gui.Context, text string) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Padding(8, spM).Radius(8).Gap(spS).AlignItems(gui.Center).
+		Background(t.Warning.Alpha(0.08)).Children(func() {
+		gui.Icon(c, iconWarning()).FontSize(12).TextColor(t.Warning).Label("生效说明")
+		gui.Text(c, text).FontSize(fsLabel).TextColor(t.TextMuted)
+	})
+}
+
+// readOnlyRow is one non-editable location row of the 数据 section.
+func (s *uiState) readOnlyRow(c *gui.Context, label, value string) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Padding(6, 0).Gap(spM).AlignItems(gui.Center).
+		Border(1, t.Border).Radius(8).Padding(8, spM).Children(func() {
+		gui.Text(c, label).FontSize(fsBody).Width(90)
+		gui.Text(c, value).FontSize(fsBody).Font(monoFamily).TextColor(t.TextMuted).
+			SingleLine().Grow(1).Tooltip(value)
+	})
+}
+
+// settingsEffectRow is one line of the 生效方式 table.
+type settingsEffectRow struct {
+	Label  string
+	Value  string
+	Effect string // 重启后生效 / 立即生效
+}
+
+// settingsEffectCard is the section's effect table: what each field is now
+// and whether a saved change needs a restart.
+func (s *uiState) settingsEffectCard(c *gui.Context) {
+	var rows []settingsEffectRow
+	switch s.settingsSection {
+	case "协议":
+		rows = []settingsEffectRow{
+			{"默认模型", orDash(s.settings.DefaultModel), "立即生效"},
+			{"请求体上限", fmtInt(s.settings.MaxBodyMB) + " MB", "重启后生效"},
+			{"允许匿名", boolOnOff(s.settings.AllowAnonymous), "立即生效"},
+		}
+	case "看门狗":
+		rows = []settingsEffectRow{
+			{"流式空闲超时", fmtInt(s.settings.StreamIdleMs/1000) + "s", "立即生效"},
+			{"非流式空闲超时", fmtInt(s.settings.NonStreamIdleMs/1000) + "s", "立即生效"},
+		}
+	case "日志":
+		rows = []settingsEffectRow{
+			{"级别", s.settings.LogLevel, "立即生效"},
+			{"保留天数", fmtInt(int64(s.settings.LogRetentionDays)) + " 天", "立即生效"},
+			{"日志文件", orDash(s.settings.LogFile), "立即生效"},
+		}
+	case "上游":
+		rows = []settingsEffectRow{
+			{"模型刷新间隔", fmtInt(s.settings.ModelRefreshIntervalMs/1000) + "s", "立即生效"},
+			{"账号用量刷新", fmtInt(s.settings.AccountUsageRefreshMs/1000) + "s", "立即生效"},
+			{"漂移检查间隔", fmtInt(s.settings.DriftCheckIntervalMs/1000) + "s", "立即生效"},
+		}
+	case "数据":
+		return // nothing to show for read-only locations
+	default:
+		rows = []settingsEffectRow{
+			{"监听地址", s.settings.Host, "重启后生效"},
+			{"端口", fmt.Sprintf("%d（当前）", s.settings.Port), "重启后生效"},
+			{"keep-alive", fmtInt(s.settings.KeepAliveTimeoutMs/1000) + "s", "重启后生效"},
+			{"在途上限", fmtInt(s.settings.MaxInflight), "重启后生效"},
+		}
+	}
+
+	panel(c, "生效方式", func() {
+		t := c.Theme()
+		for _, row := range rows {
+			gui.Row(c).FillWidth().Padding(4, 0).Gap(spM).AlignItems(gui.Center).Children(func() {
+				gui.Text(c, row.Label).FontSize(fsBody).Width(110)
+				gui.Text(c, row.Value).FontSize(fsBody).Font(monoFamily).Grow(1).SingleLine()
+				tone := t.Success
+				if row.Effect == "重启后生效" {
+					tone = t.Warning
+				}
+				gui.Text(c, row.Effect).FontSize(fsLabel).TextColor(tone)
+			})
+		}
+	})
+}
+
+// settingsDiffCard previews the pending changes: - old, + new, and marks a
+// row red while its field fails the live check — the design's promise that an
+// invalid value never writes.
+func (s *uiState) settingsDiffCard(c *gui.Context) {
+	changes := s.changedSettings()
+	if len(changes) == 0 {
+		return
+	}
+	panel(c, "改动预览", func() {
+		t := c.Theme()
+		gui.Column(c).FillWidth().Radius(8).Background(t.Background).Padding(spM).Gap(2).Children(func() {
+			for _, change := range changes {
+				invalid := s.settingsFieldError(change.Field) != ""
+				gui.Row(c).FillWidth().Gap(spS).Children(func() {
+					gui.Text(c, "- "+change.Label+": "+change.From).FontSize(fsBody).
+						Font(monoFamily).TextColor(t.TextMuted).Width(280).SingleLine()
+					plus := "+" + change.To
+					if invalid {
+						gui.Text(c, plus+" 无效，不会写入").FontSize(fsBody).Font(monoFamily).
+							TextColor(t.Danger).SingleLine()
+						return
+					}
+					gui.Text(c, plus).FontSize(fsBody).Font(monoFamily).TextColor(t.Success).SingleLine()
+				})
 			}
 		})
 	})
 }
 
-// settingsProtocolSection holds the fallback model.
-func (s *uiState) settingsProtocolSection(c *gui.Context) {
-	panel(c, "协议", func() {
-		fieldWith(c, "默认模型", "请求未带 model 时使用；留空则要求显式指定", func() {
-			if gui.TextInput(c, &s.defaultModel).Width(320).Placeholder("例如 OpenAI 主号/gpt-5.6-luna").Changed() {
-				s.settingsDirty = true
-			}
+// ---- fields ----
+
+func (s *uiState) fieldHost(c *gui.Context) {
+	err := s.settingsFieldError("host")
+	settingsField(c, "监听地址", "非回环地址会把网关暴露到局域网", func() {
+		settingsInput(c, &s.hostText, err)
+	}, err)
+}
+
+func (s *uiState) fieldPort(c *gui.Context) {
+	err := s.settingsFieldError("port")
+	settingsField(c, "端口", "数据面与管理面共用的监听端口", func() {
+		settingsInput(c, &s.portText, err)
+	}, err)
+}
+
+func (s *uiState) fieldKeepAlive(c *gui.Context) {
+	err := s.settingsFieldError("keepAlive")
+	settingsField(c, "keep-alive（秒）", "空闲连接复用时长；反代上游的空闲需短于它", func() {
+		settingsInput(c, &s.keepAliveText, err)
+	}, err)
+}
+
+func (s *uiState) fieldMaxInflight(c *gui.Context) {
+	err := s.settingsFieldError("maxInflight")
+	settingsField(c, "在途上限", "0 表示不限制；超限请求排队", func() {
+		settingsInput(c, &s.maxInflightTxt, err)
+	}, err)
+}
+
+func (s *uiState) fieldDefaultModel(c *gui.Context) {
+	settingsField(c, "默认模型", "请求未带 model 时使用；留空则要求显式指定", func() {
+		gui.TextInput(c, &s.defaultModel).FillWidth().Placeholder("例如 OpenAI 主号/gpt-5.6-luna")
+	}, "")
+}
+
+func (s *uiState) fieldMaxBody(c *gui.Context) {
+	err := s.settingsFieldError("maxBodyMB")
+	settingsField(c, "请求体上限（MB）", "客户端请求体的读取上限", func() {
+		settingsInput(c, &s.maxBodyText, err)
+	}, err)
+}
+
+func (s *uiState) fieldAllowAnonymous(c *gui.Context) {
+	checked := s.allowAnonymous
+	gui.Column(c).FillWidth().Gap(4).Children(func() {
+		gui.Row(c).Gap(spXS).AlignItems(gui.Center).Children(func() {
+			gui.Text(c, "允许匿名").FontSize(fsBody)
+			hintIcon(c, "允许匿名", "不带客户端密钥也能调用数据面；仅建议回环调试时开启")
 		})
-		gui.Text(c, "请求体上限等其余参数仍通过配置文件调整。").FontSize(10).TextColor(c.Theme().TextMuted)
+		gui.Toggle(c, &checked, "允许匿名请求")
+		s.allowAnonymous = checked
+		gui.Text(c, "仅建议回环调试时开启").FontSize(fsLabel).TextColor(c.Theme().TextMuted)
 	})
 }
 
-// settingsWatchdogSection tunes the upstream idle watchdogs. They apply to new
-// requests immediately — no restart, no browser-style reload dance.
-func (s *uiState) settingsWatchdogSection(c *gui.Context) {
-	panel(c, "看门狗", func() {
-		fieldWith(c, "流式空闲超时（秒）", "上游流连续静默超过该时长即 504 熔断；每个事件都会重置计时", func() {
-			if gui.TextInput(c, &s.streamIdleText).Width(120).Changed() {
-				s.settingsDirty = true
-			}
-		})
-		fieldWith(c, "非流式空闲超时（秒）", "非流式上游响应的整体空闲上限", func() {
-			if gui.TextInput(c, &s.nonStreamIdleText).Width(120).Changed() {
-				s.settingsDirty = true
-			}
-		})
-		gui.Text(c, "保存后立即对新的上游请求生效，无需重启。").FontSize(10).TextColor(c.Theme().TextMuted)
-	})
+func (s *uiState) fieldStreamIdle(c *gui.Context) {
+	err := s.settingsFieldError("streamIdle")
+	settingsField(c, "流式空闲超时（秒）", "上游流连续静默超过该时长即 504 熔断；每个事件都会重置计时", func() {
+		settingsInput(c, &s.streamIdleText, err)
+	}, err)
 }
 
-// settingsLogSection holds the log level and retention.
-func (s *uiState) settingsLogSection(c *gui.Context) {
-	panel(c, "日志", func() {
-		fieldWith(c, "级别", "debug / info / warn / error", func() {
-			levels := []string{"debug", "info", "warn", "error"}
-			if gui.Select(c, &s.levelText, levels).Width(220).Changed() {
-				s.settingsDirty = true
-			}
-		})
-		fieldWith(c, "保留天数", "超过天数的请求日志会被清理", func() {
-			if gui.TextInput(c, &s.retentionText).Width(120).Changed() {
-				s.settingsDirty = true
-			}
-		})
-	})
+func (s *uiState) fieldNonStreamIdle(c *gui.Context) {
+	err := s.settingsFieldError("nonStreamIdle")
+	settingsField(c, "非流式空闲超时（秒）", "非流式上游响应的整体空闲上限", func() {
+		settingsInput(c, &s.nonStreamIdleText, err)
+	}, err)
 }
 
-// settingsEnvSection shows the keys the environment pins; they are read-only
-// because the process would ignore edits anyway.
-func (s *uiState) settingsEnvSection(c *gui.Context) {
-	panel(c, "被环境变量钉住的键", func() {
-		gui.Text(c, fmt.Sprintf("%v 由环境变量提供，界面上的修改会被忽略。", s.settings.EnvPinned)).
-			FontSize(11).TextColor(c.Theme().Warning)
-	})
+func (s *uiState) fieldLogLevel(c *gui.Context) {
+	settingsField(c, "级别", "debug / info / warn / error", func() {
+		levels := []string{"debug", "info", "warn", "error"}
+		gui.Select(c, &s.levelText, levels).FillWidth()
+	}, "")
+}
+
+func (s *uiState) fieldRetention(c *gui.Context) {
+	err := s.settingsFieldError("retention")
+	settingsField(c, "保留天数", "超过天数的请求日志会被清理", func() {
+		settingsInput(c, &s.retentionText, err)
+	}, err)
+}
+
+func (s *uiState) fieldLogFile(c *gui.Context) {
+	settingsField(c, "日志文件", "留空输出到标准错误；改动立即生效", func() {
+		gui.TextInput(c, &s.logFileText).FillWidth().Placeholder("留空 = stderr")
+	}, "")
+}
+
+func (s *uiState) fieldModelRefresh(c *gui.Context) {
+	err := s.settingsFieldError("modelRefresh")
+	settingsField(c, "模型刷新间隔（秒）", "实现了模型发现能力的适配器的后台刷新周期", func() {
+		settingsInput(c, &s.modelRefreshText, err)
+	}, err)
+}
+
+func (s *uiState) fieldUsageRefresh(c *gui.Context) {
+	err := s.settingsFieldError("usageRefresh")
+	settingsField(c, "账号用量刷新间隔（秒）", "实现了账号用量能力的适配器的后台刷新周期", func() {
+		settingsInput(c, &s.usageRefreshText, err)
+	}, err)
+}
+
+func (s *uiState) fieldDriftCheck(c *gui.Context) {
+	err := s.settingsFieldError("driftCheck")
+	settingsField(c, "漂移检查间隔（秒）", "上游目录与本地模型的漂移检查周期", func() {
+		settingsInput(c, &s.driftCheckText, err)
+	}, err)
+}
+
+// orDash renders an empty value as a dash.
+func orDash(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "—"
+	}
+	return v
+}
+
+// boolOnOff renders a boolean as 启用 / 停用.
+func boolOnOff(v bool) string {
+	if v {
+		return "启用"
+	}
+	return "停用"
 }

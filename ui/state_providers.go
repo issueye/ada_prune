@@ -52,7 +52,7 @@ func (s *uiState) deleteProvider(index int) {
 	}
 	id := rows[index].ID
 	name := rows[index].Name
-	s.confirm("删除供应商 "+name+"？",
+	s.confirm("删除供应商「"+name+"」？",
 		"将一并删除它的凭据与模型。若仍有启用的模型，删除会被服务端拒绝。此操作不可撤销。",
 		"删除", func() {
 			s.run("删除供应商", func() error {

@@ -5,13 +5,13 @@ import (
 )
 
 // usageFrom is the inclusive start day of the selected window; empty means all
-// time. The store buckets by UTC day, so the window is computed in UTC too.
+// time. The store buckets by local day, so the window is computed locally too.
 func (s *uiState) usageFrom() string {
 	days := s.usageRangeDays()
 	if days == 0 {
 		return ""
 	}
-	return time.Now().UTC().AddDate(0, 0, -(days - 1)).Format("2006-01-02")
+	return time.Now().AddDate(0, 0, -(days - 1)).Format("2006-01-02")
 }
 
 // usageRangeDays is the window length in days, zero for all time.

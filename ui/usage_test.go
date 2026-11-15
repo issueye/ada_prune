@@ -5,9 +5,10 @@ import (
 	"time"
 )
 
-// TestUsageTokenStats pins the token module: the summary leads with token
-// tiles, the daily trend stacks input under output, and the table adds the
-// input+output total column.
+// TestUsageTokenStats pins the token module: the summary leads with the
+// instrument strip (mono numerals, hairline separators), the daily trend
+// stacks input under output, and the table adds the input+output total column
+// with the window's totals in its footer.
 func TestUsageTokenStats(t *testing.T) {
 	state, tt := newTester(t)
 	seedDemoData(t, state)
@@ -19,7 +20,7 @@ func TestUsageTokenStats(t *testing.T) {
 	tt.Frame()
 
 	for _, want := range []string{
-		"请求", "输入 token", "输出 token", "缓存 token", "合计 token", "费用",
+		"请求", "输入 TOKEN", "输出 TOKEN", "缓存 TOKEN", "合计 TOKEN", "费用 · USD",
 		"Token 趋势", "近 30 天", "合计 9,930 token",
 	} {
 		if !tt.HasText(want) {
@@ -27,24 +28,27 @@ func TestUsageTokenStats(t *testing.T) {
 		}
 	}
 
-	// The tiles show compact values with the exact token counts as hints, so a
-	// client key with a token quota can be compared without mental arithmetic.
-	for _, want := range []string{"8,700", "1,230", "4.8K", "9,930", "平均 1,655 token", "占输入 55%"} {
+	// The strip shows compact values with the exact token counts as hints, so
+	// a client key with a token quota can be compared without mental arithmetic.
+	for _, want := range []string{"8,700", "1,230", "4.8K", "9,930", "平均 1,655 token / 次", "占输入 55%"} {
 		if !tt.HasText(want) {
 			t.Fatalf("token summary is missing %q; texts: %v", want, tt.Texts())
 		}
 	}
 
-	// The default window is 30 days, and picking another range updates it.
+	// The default window is 30 days, and the range select carries the label.
 	if state.usageRange != "30d" {
 		t.Fatalf("default range = %q, want 30d", state.usageRange)
 	}
-	if err := tt.Click("近 7 天"); err != nil {
-		t.Fatalf("pick 7 days: %v", err)
+
+	// Picking another range re-fetches: the trend caption follows the window.
+	state.usageRange = "7d"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh: %v", err)
 	}
 	tt.Frame()
-	if state.usageRange != "7d" {
-		t.Fatalf("range = %q, want 7d", state.usageRange)
+	if !tt.HasText("近 7 天 · 每日输入与输出堆叠") {
+		t.Fatalf("the trend caption should follow the range; texts: %v", tt.Texts())
 	}
 }
 
@@ -90,7 +94,7 @@ func TestUsageRangeWindow(t *testing.T) {
 	state, tt := newTester(t)
 	seedDemoData(t, state)
 
-	old := time.Now().AddDate(0, 0, -40).UTC()
+	old := time.Now().AddDate(0, 0, -40)
 	if err := state.app.Store.RecordUsage(old.UnixMilli(), 0, "old-model", 0, 100, 50, 0, 0.01); err != nil {
 		t.Fatalf("seed old usage: %v", err)
 	}
@@ -107,17 +111,16 @@ func TestUsageRangeWindow(t *testing.T) {
 		t.Fatalf("the 40-day-old row should be outside the 30-day window; texts: %v", tt.Texts())
 	}
 
-	if err := tt.Click("全部"); err != nil {
-		t.Fatalf("pick all time: %v", err)
+	// The range select's option "全部" is rendered open-only, so the test
+	// drives the state the way the select's Changed() would.
+	state.usageRange = "all"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh: %v", err)
 	}
 	tt.Frame()
 	if state.usageRange != "all" {
 		t.Fatalf("range = %q, want all", state.usageRange)
 	}
-	if err := state.refresh(); err != nil {
-		t.Fatalf("refresh: %v", err)
-	}
-	tt.Frame()
 	if got := state.usage.Summary.InputTokens; got != 8800 {
 		t.Fatalf("all-time input tokens = %d, want 8800 with the old row", got)
 	}

@@ -2,11 +2,11 @@ package ui
 
 import (
 	"context"
-	"fmt"
+	"sort"
+	"strings"
+
 	"github.com/learningdog1/ada_prune/internal/admin"
 	"github.com/learningdog1/ada_prune/internal/store"
-	"strconv"
-	"strings"
 )
 
 // openRouteForm starts a new route model. Every model starts unselected so the
@@ -23,12 +23,14 @@ func (s *uiState) openRouteForm() {
 	s.routeFormSaving = false
 	s.routeFormMembers = make(map[int64]*routeMemberDraft, len(s.models))
 	for _, m := range s.models {
-		s.routeFormMembers[m.ID] = &routeMemberDraft{Priority: "0", Weight: 1, Enabled: true}
+		s.routeFormMembers[m.ID] = &routeMemberDraft{Weight: 1, Enabled: true}
 	}
+	s.routeFormOrder = nil
 }
 
-// openEditRoute fills the form from an existing route, preserving member order
-// priority, weight and each member's enabled flag.
+// openEditRoute fills the form from an existing route, preserving member
+// weight and each member's enabled flag. The chain order rebuilds from the
+// stored priorities: higher priority sits higher in the chain.
 func (s *uiState) openEditRoute(index int) {
 	rows := s.routeModels
 	if index < 0 || index >= len(rows) {
@@ -46,32 +48,101 @@ func (s *uiState) openEditRoute(index int) {
 	s.routeFormSaving = false
 	s.routeFormMembers = make(map[int64]*routeMemberDraft, len(s.models))
 	for _, m := range s.models {
-		s.routeFormMembers[m.ID] = &routeMemberDraft{Priority: "0", Weight: 1, Enabled: true}
+		s.routeFormMembers[m.ID] = &routeMemberDraft{Weight: 1, Enabled: true}
 	}
-	for _, member := range r.Members {
+	s.routeFormOrder = nil
+	members := append([]store.RouteModelMember(nil), r.Members...)
+	// The contract tries members by priority descending; the chain mirrors
+	// that, top first. The sort is stable, so equal priorities keep their
+	// stored order.
+	sort.SliceStable(members, func(i, j int) bool {
+		return members[i].Priority > members[j].Priority
+	})
+	for _, member := range members {
 		draft, ok := s.routeFormMembers[member.ModelID]
 		if !ok {
 			continue
 		}
 		draft.Selected = true
-		draft.Priority = strconv.Itoa(member.Priority)
 		draft.Weight = member.Weight
 		draft.Enabled = member.Enabled
+		s.routeFormOrder = append(s.routeFormOrder, member.ModelID)
+	}
+}
+
+// routeToggleMember selects or unselects one catalogue model. Selecting
+// appends to the chain's tail; unselecting removes it. It owns both sides of
+// the state — the catalogue's checkbox and the chain — so every caller sees
+// the same picture.
+func (s *uiState) routeToggleMember(modelID int64, selected bool) {
+	if draft := s.routeFormMembers[modelID]; draft != nil {
+		draft.Selected = selected
+	}
+	if selected {
+		for _, id := range s.routeFormOrder {
+			if id == modelID {
+				return
+			}
+		}
+		s.routeFormOrder = append(s.routeFormOrder, modelID)
+		return
+	}
+	for i, id := range s.routeFormOrder {
+		if id == modelID {
+			s.routeFormOrder = append(s.routeFormOrder[:i], s.routeFormOrder[i+1:]...)
+			return
+		}
+	}
+}
+
+// routeMoveMember swaps one chain member with its upper or lower neighbor, so
+// the failover order is one click instead of a mental arithmetic on numbers.
+func (s *uiState) routeMoveMember(modelID int64, up bool) {
+	for i, id := range s.routeFormOrder {
+		if id != modelID {
+			continue
+		}
+		target := i - 1
+		if !up {
+			target = i + 1
+		}
+		if target < 0 || target >= len(s.routeFormOrder) {
+			return
+		}
+		s.routeFormOrder[i], s.routeFormOrder[target] = s.routeFormOrder[target], s.routeFormOrder[i]
+		return
+	}
+}
+
+// routeSelectAll selects the whole catalogue for the open form, in catalogue
+// order.
+func (s *uiState) routeSelectAll() {
+	for _, m := range s.models {
+		draft := s.routeFormMembers[m.ID]
+		if draft == nil {
+			continue
+		}
+		draft.Selected = true
+		s.routeToggleMember(m.ID, true)
+	}
+}
+
+// routeClearMembers unselects everything.
+func (s *uiState) routeClearMembers() {
+	s.routeFormOrder = nil
+	for _, draft := range s.routeFormMembers {
+		draft.Selected = false
 	}
 }
 
 // routeMemberCount counts the selected members of the open form.
 func (s *uiState) routeMemberCount() int {
-	count := 0
-	for _, draft := range s.routeFormMembers {
-		if draft.Selected {
-			count++
-		}
-	}
-	return count
+	return len(s.routeFormOrder)
 }
 
 // saveRouteForm validates the draft and creates or updates the route model.
+// The chain order derives each member's priority: the contract tries members
+// by priority descending, so the top of the chain gets the largest number.
 func (s *uiState) saveRouteForm() {
 	if s.routeFormSaving {
 		return
@@ -82,16 +153,12 @@ func (s *uiState) saveRouteForm() {
 		return
 	}
 
-	members := make([]admin.RouteMemberInput, 0, len(s.routeFormMembers))
-	for _, m := range s.models {
-		draft := s.routeFormMembers[m.ID]
-		if draft == nil || !draft.Selected {
+	n := len(s.routeFormOrder)
+	members := make([]admin.RouteMemberInput, 0, n)
+	for i, id := range s.routeFormOrder {
+		draft := s.routeFormMembers[id]
+		if draft == nil {
 			continue
-		}
-		priority, err := parseOptionalInt("优先级", draft.Priority)
-		if err != nil {
-			s.routeFormError = fmt.Sprintf("%s（%s）", err, m.PublicName)
-			return
 		}
 		weight := draft.Weight
 		if weight <= 0 {
@@ -99,8 +166,8 @@ func (s *uiState) saveRouteForm() {
 		}
 		enabled := draft.Enabled
 		members = append(members, admin.RouteMemberInput{
-			ModelID:  m.ID,
-			Priority: priority,
+			ModelID:  id,
+			Priority: n - i,
 			Weight:   weight,
 			Enabled:  &enabled,
 		})
@@ -195,7 +262,7 @@ func (s *uiState) deleteRoute(index int) {
 	}
 	id := rows[index].ID
 	name := rows[index].Name
-	s.confirm("删除路由模型 "+name+"？",
+	s.confirm("删除路由模型「"+name+"」？",
 		"客户端请求这个 ID 的流量将立即失去路由，成员关系随级联删除。此操作不可撤销。",
 		"删除", func() {
 			s.run("删除路由模型", func() error {

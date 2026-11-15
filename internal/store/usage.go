@@ -7,12 +7,17 @@ import (
 
 // RecordUsage adds one request to the daily aggregate. The key is
 // (day, provider, model, client key), which is the finest grain the UI asks for.
+//
+// The day is the server's local calendar day, the same basis admin.Overview
+// uses for "today". A UTC day here would put early-morning requests into the
+// bucket the dashboard compares against, so "对比昨日" would read the wrong
+// rows for any timezone east or west of UTC.
 func (s *Store) RecordUsage(ts int64, providerID int64, model string, clientKeyID int64,
 	inputTokens, outputTokens, cachedTokens int64, cost float64) error {
 	if s.db == nil {
 		return errNoDatabase
 	}
-	day := time.UnixMilli(ts).UTC().Format("2006-01-02")
+	day := time.UnixMilli(ts).Format("2006-01-02")
 	_, err := s.db.Exec(`INSERT INTO usage_daily
 		(day, provider_id, model, client_key_id, requests, input_tokens, output_tokens, cached_tokens, cost)
 		VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)
@@ -253,10 +258,12 @@ func toInt64(v any) int64 {
 	}
 }
 
+// dayStartMs converts a day label back to its local midnight, matching the
+// local-day buckets RecordUsage writes.
 func dayStartMs(day string) int64 {
-	t, err := time.Parse("2006-01-02", day)
+	t, err := time.ParseInLocation("2006-01-02", day, time.Local)
 	if err != nil {
 		return 0
 	}
-	return t.UTC().UnixMilli()
+	return t.UnixMilli()
 }

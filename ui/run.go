@@ -81,8 +81,9 @@ func Run() error {
 			Title:  "AdaPrune",
 			Width:  1440,
 			Height: 900,
-			// Room for the sidebar and two card columns.
-			MinWidth: 960, MinHeight: 640,
+			// Room for the sidebar and two card columns; the folded rail and
+			// the wrapped KPI band keep a 768-wide portrait window readable.
+			MinWidth: 720, MinHeight: 640,
 			// The view draws the title bar itself (see uiState.titleBar).
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
 			TitleBarHeight:  44,

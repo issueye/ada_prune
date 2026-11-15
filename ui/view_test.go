@@ -25,6 +25,7 @@ func newTester(t *testing.T) (*uiState, *gui.Tester) {
 
 func TestDashboardRenders(t *testing.T) {
 	state, tt := newTester(t)
+	seedDemoData(t, state)
 
 	if err := state.refresh(); err != nil {
 		t.Fatalf("refresh: %v", err)
@@ -37,8 +38,14 @@ func TestDashboardRenders(t *testing.T) {
 	if !tt.HasText("今日请求") {
 		t.Fatalf("KPI label is missing; texts: %v", tt.Texts())
 	}
-	if !tt.HasText("最近 24 小时") {
+	if !tt.HasText("24 小时流量") {
 		t.Fatal("the chart panel is missing")
+	}
+	if !tt.HasText("上游健康") {
+		t.Fatal("the health panel is missing")
+	}
+	if !tt.HasText("最近请求") {
+		t.Fatal("the recent panel is missing")
 	}
 }
 
@@ -111,8 +118,8 @@ func TestClientKeyCopyToClipboard(t *testing.T) {
 	if got := tt.Clipboard(); got != token {
 		t.Fatalf("clipboard = %q, want the created token", got)
 	}
-	if state.status != "已复制到剪贴板" {
-		t.Fatalf("status = %q, want copy confirmation", state.status)
+	if state.lastToast.Title != "已复制到剪贴板" || state.lastToast.Type != "success" {
+		t.Fatalf("toast = %+v, want a copy confirmation", state.lastToast)
 	}
 }
 
@@ -142,8 +149,8 @@ func TestClientKeyRowCopyRevealsStoredPlaintext(t *testing.T) {
 	if got := tt.Clipboard(); got != created.Token {
 		t.Fatalf("clipboard = %q, want the stored token", got)
 	}
-	if state.status != "已复制到剪贴板" {
-		t.Fatalf("status = %q, want copy confirmation", state.status)
+	if state.lastToast.Title != "已复制到剪贴板" || state.lastToast.Type != "success" {
+		t.Fatalf("toast = %+v, want a copy confirmation", state.lastToast)
 	}
 }
 
@@ -175,8 +182,9 @@ func TestClientKeyRowCopyLegacyKeyExplainsRotation(t *testing.T) {
 		t.Fatalf("click copy: %v", err)
 	}
 	tt.Frame()
-	if state.status != "该密钥创建于旧版本，无法取回明文；轮换一次即可获得可复制的新密钥" {
-		t.Fatalf("status = %q, want the rotation hint", state.status)
+	if state.lastToast.Title != "该密钥创建于旧版本，无法取回明文；轮换一次即可获得可复制的新密钥" ||
+		state.lastToast.Type != "error" {
+		t.Fatalf("toast = %+v, want the rotation hint", state.lastToast)
 	}
 	if got := tt.Clipboard(); got != "" {
 		t.Fatalf("clipboard = %q, want it untouched", got)
@@ -206,10 +214,11 @@ func TestProviderListShowsAccessMode(t *testing.T) {
 		t.Fatalf("reverse proxy badge is missing; texts: %v", tt.Texts())
 	}
 
-	// The detail panel of the reverse proxy row carries the same badge.
+	// The detail panel of the reverse proxy row carries the same badge and
+	// the credential warning the design pins on an unusable upstream.
 	state.providerSel = len(state.providers) - 1
 	tt.Frame()
-	if !tt.HasText("供应商 · CC 反代") {
+	if !tt.HasText("凭据为空 · 上游请求会被 400，不落数据面") {
 		t.Fatalf("detail panel is missing; texts: %v", tt.Texts())
 	}
 }
@@ -236,7 +245,7 @@ func TestSettingsPageShowsPinnedKeys(t *testing.T) {
 	}
 	tt.Frame()
 	// The port comes from the environment, so the section must say it is pinned.
-	if !tt.HasText("被环境变量钉住的键") {
+	if !tt.HasText("由环境变量提供") {
 		t.Fatalf("pinned-key notice is missing; texts: %v", tt.Texts())
 	}
 }
@@ -284,8 +293,12 @@ func TestTitleBarSearchOpensPalette(t *testing.T) {
 		t.Fatal("the title bar search should open the command palette")
 	}
 	tt.Frame()
-	if !tt.HasText("Enter 选择") {
+	// The footer's keycaps mark the palette's body: one cap per key.
+	if !tt.HasText("Enter") || !tt.HasText("直达页面") {
 		t.Fatalf("palette body is missing; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("个结果") {
+		t.Fatalf("the result count is missing; texts: %v", tt.Texts())
 	}
 }
 
