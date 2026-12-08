@@ -79,7 +79,7 @@
 
 ```
 监控   总览 / 请求日志 / 用量统计 / 账号用量
-网关   供应商 / 模型 / 路由模型 / 凭据 / 客户端密钥
+网关   供应商 / 模型 / 路由模型 / 凭据 / 客户端密钥 / 对话测试
 设置   端点 / 设备指纹 / 设置 / 关于
 ```
 
@@ -120,10 +120,17 @@ curl http://127.0.0.1:3050/admin/api/adapters
 ## 构建与发布
 
 ```powershell
-# Windows：GUI 无控制台桌面程序 + 无头服务
-powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1
+# Windows：双击即可，或从任意 shell 调用（转发给 scripts/build-windows.ps1）
+build.bat
 
 # 只做一次普通构建（跳过 mygo 的图标/清单注入；产物仍无控制台窗口）
+build.bat plain
+
+# 把另一个版本号打进两个二进制（版本经 MYGO_LDFLAGS 注入）
+build.bat -Version 0.2.0
+
+# 等价于直接调 PowerShell 脚本
+powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1
 powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Plain
 ```
 

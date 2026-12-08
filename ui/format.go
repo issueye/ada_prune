@@ -69,6 +69,19 @@ func fmtTokensParts(v int64) (string, string) {
 	}
 }
 
+// fmtCompact renders a count the way the navigation rail shows it: exact under
+// a thousand, one decimal of k or M above, never a comma.
+func fmtCompact(v int64) string {
+	switch {
+	case v < 1000:
+		return strconv.FormatInt(v, 10)
+	case v < 1_000_000:
+		return strconv.FormatFloat(float64(v)/1000, 'f', 1, 64) + "k"
+	default:
+		return strconv.FormatFloat(float64(v)/1_000_000, 'f', 1, 64) + "M"
+	}
+}
+
 // mask renders a secret the way the store does, for display only.
 func mask(secret string) string {
 	runes := []rune(secret)

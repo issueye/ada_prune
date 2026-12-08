@@ -2,43 +2,42 @@ package ui
 
 import (
 	"fmt"
-	gui "github.com/egoist/mygo/ui"
 	"strconv"
 	"strings"
+
+	gui "github.com/egoist/mygo/ui"
 )
 
-// settingsPage edits the runtime configuration: the categories on the left,
-// the chosen one's fields on the right. Save, reload and the dirty pill live
-// in the page header (chrome.go's pageActions) — a button below the fold is a
-// button that never gets pressed.
+// settingsPage edits the runtime configuration: the categories in a rail on the
+// left, the chosen one's fields on the right. Save, reload and the dirty pill
+// live in the page header (chrome.go's pageActions) — a button below the fold is
+// a button that never gets pressed.
 func (s *uiState) settingsPage(c *gui.Context) {
-	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		gui.Column(c).FillWidth().Padding(32, spL, spL, 32).Gap(spM).Children(func() {
-			s.errorLine(c)
+	t := c.Theme()
+	s.pageScroll(c, func() {
+		s.errorLine(c)
 
-			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
-				// Left: the categories with their field counts, the way the
-				// design's 设置分类 card reads.
-				gui.Column(c).Width(180).Gap(spM).Children(func() {
-					card(c, func() {
-						gui.Text(c, "设置分类").FontSize(fsCard).Bold()
-						gui.Divider(c)
-						for _, section := range s.settingsSections() {
-							s.settingsSectionRow(c, section)
-						}
-					})
+		gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
+			// Left: the categories with their field counts, as a rail of its
+			// own on the page ground.
+			gui.Column(c).Width(168).Children(func() {
+				gui.Column(c).FillWidth().Gap(1).Children(func() {
+					for _, section := range s.settingsSections() {
+						s.settingsSectionRow(c, section)
+					}
 				})
+			})
 
-				// Right: the chosen section's form plus its effect table and,
-				// when something changed, the diff preview.
-				gui.Column(c).Grow(1).Gap(spM).Children(func() {
-					s.settingsSectionCard(c)
-					s.settingsEffectCard(c)
-					s.settingsDiffCard(c)
-				})
+			// Right: the chosen section's form plus its effect table and,
+			// when something changed, the diff preview.
+			gui.Column(c).Grow(1).Gap(spM).Children(func() {
+				s.settingsSectionCard(c)
+				s.settingsEffectCard(c)
+				s.settingsDiffCard(c)
 			})
 		})
 	})
+	_ = t
 }
 
 // settingsSection is one category of the settings page: its name and how many
@@ -60,29 +59,27 @@ func (s *uiState) settingsSections() []settingsSection {
 	return sections
 }
 
-// settingsSectionRow is one entry of the category card.
+// settingsSectionRow is one entry of the category rail: a neutral pill when
+// chosen, the field count at the end.
 func (s *uiState) settingsSectionRow(c *gui.Context, section settingsSection) {
 	t := c.Theme()
 	selected := s.settingsSection == section.Name
-	row := gui.Row(c.Key("settings-"+section.Name)).FillWidth().Padding(0, 10).Height(30).
-		Radius(7).Gap(spS).AlignItems(gui.Center).Focusable().Cursor(gui.CursorPointer)
+	row := gui.Row(c.Key("settings-"+section.Name)).FillWidth().Padding(0, 9).
+		Height(30).Radius(5).Gap(spS).AlignItems(gui.Center).Focusable().
+		Cursor(gui.CursorPointer)
 	if selected {
-		row.Background(t.SurfaceHover).Border(1, t.Border)
+		row.Background(railActive(t))
 	} else if row.Hovered() {
 		row.Background(t.SurfaceHover)
 	}
-	labelColor := t.Text
+	labelColor := textSecondary(t)
 	if selected {
-		labelColor = t.Accent
+		labelColor = t.Text
 	}
 	row.Children(func() {
-		bar := gui.Box(c).Size(3, 14).Radius(2)
-		if selected {
-			bar.Background(t.Accent)
-		}
-		gui.Text(c, section.Name).FontSize(12).TextColor(labelColor).SingleLine()
-		gui.Spacer(c)
-		gui.Text(c, strconv.Itoa(section.Count)).FontSize(fsLabel).Font(monoFamily).
+		gui.Text(c, section.Name).FontSize(fsBody).TextColor(labelColor).
+			SingleLine().Grow(1)
+		gui.Text(c, strconv.Itoa(section.Count)).FontSize(fsMicro).Font(monoFamily).
 			TextColor(t.TextMuted)
 	})
 	if row.Clicked() || row.Shortcut(0, gui.KeyEnter) || row.Shortcut(0, gui.KeySpace) {
@@ -93,66 +90,63 @@ func (s *uiState) settingsSectionRow(c *gui.Context, section settingsSection) {
 // settingsSectionCard renders the chosen category's fields in a two-column
 // grid; a field's hint sits under it, its live validation error under that.
 func (s *uiState) settingsSectionCard(c *gui.Context) {
-	t := c.Theme()
-	card(c, func() {
-		section := s.settingsSection
-		if section == "" {
-			section = "服务"
-		}
-		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, section).FontSize(fsCard).Bold()
-			gui.Text(c, s.sectionSubtitle(section)).FontSize(fsLabel).TextColor(t.TextMuted)
-		})
-		gui.Divider(c)
-
-		switch section {
-		case "协议":
-			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
-				s.fieldDefaultModel(c)
-				s.fieldMaxBody(c)
-				s.fieldAllowAnonymous(c)
-			})
-			s.fieldBanner(c, "请求体上限与监听参数在进程启动时读取，保存后需重启网关。")
-		case "看门狗":
-			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
-				s.fieldStreamIdle(c)
-				s.fieldNonStreamIdle(c)
-			})
-			s.fieldBanner(c, "保存后立即对新的上游请求生效，无需重启。")
-		case "日志":
-			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
-				s.fieldLogLevel(c)
-				s.fieldRetention(c)
-				s.fieldLogFile(c)
-			})
-		case "上游":
-			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
-				s.fieldModelRefresh(c)
-				s.fieldUsageRefresh(c)
-				s.fieldDriftCheck(c)
-			})
-			s.fieldBanner(c, "刷新间隔只被实现了对应能力的适配器遵循；保存后立即生效。")
-		case "数据":
-			s.readOnlyRow(c, "数据目录", s.settings.DataDir)
-			s.readOnlyRow(c, "配置文件", s.settings.ConfigPath)
-		case "环境":
-			for _, key := range s.settings.EnvPinned {
-				gui.Row(c).FillWidth().Padding(6, 0).Gap(spM).AlignItems(gui.Center).Children(func() {
-					gui.Icon(c, iconClose()).FontSize(11).TextColor(t.Warning).Label("环境变量钉住")
-					gui.Text(c, key).FontSize(fsBody).Font(monoFamily)
-					gui.Text(c, "由环境变量提供，界面上的修改会被忽略。").FontSize(fsLabel).
-						TextColor(t.TextMuted).Grow(1)
+	section := s.settingsSection
+	if section == "" {
+		section = "服务"
+	}
+	surface(c, func() {
+		panelHeader(c, section, s.sectionSubtitle(section), nil)
+		panelBody(c, func() {
+			switch section {
+			case "协议":
+				gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+					s.fieldDefaultModel(c)
+					s.fieldMaxBody(c)
+					s.fieldAllowAnonymous(c)
 				})
+				s.fieldBanner(c, "请求体上限与监听参数在进程启动时读取，保存后需重启网关。")
+			case "看门狗":
+				gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+					s.fieldStreamIdle(c)
+					s.fieldNonStreamIdle(c)
+				})
+				s.fieldBanner(c, "保存后立即对新的上游请求生效，无需重启。")
+			case "日志":
+				gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+					s.fieldLogLevel(c)
+					s.fieldRetention(c)
+					s.fieldLogFile(c)
+				})
+			case "上游":
+				gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+					s.fieldModelRefresh(c)
+					s.fieldUsageRefresh(c)
+					s.fieldDriftCheck(c)
+				})
+				s.fieldBanner(c, "刷新间隔只被实现了对应能力的适配器遵循；保存后立即生效。")
+			case "数据":
+				s.readOnlyRow(c, "数据目录", s.settings.DataDir)
+				s.readOnlyRow(c, "配置文件", s.settings.ConfigPath)
+			case "环境":
+				for _, key := range s.settings.EnvPinned {
+					gui.Row(c).FillWidth().Padding(6, 0).Gap(spM).AlignItems(gui.Center).Children(func() {
+						gui.Icon(c, iconClose()).FontSize(fsLabel).TextColor(c.Theme().Warning).
+							Label("环境变量钉住")
+						gui.Text(c, key).FontSize(fsBody).Font(monoFamily)
+						gui.Text(c, "由环境变量提供，界面上的修改会被忽略。").
+							FontSize(fsLabel).TextColor(c.Theme().TextMuted).Grow(1)
+					})
+				}
+			default:
+				gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+					s.fieldHost(c)
+					s.fieldPort(c)
+					s.fieldKeepAlive(c)
+					s.fieldMaxInflight(c)
+				})
+				s.fieldBanner(c, "重启提示：host / port / keep-alive / 在途上限改动需重启网关；保存后页脚地址仍以实际绑定为准。")
 			}
-		default:
-			gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
-				s.fieldHost(c)
-				s.fieldPort(c)
-				s.fieldKeepAlive(c)
-				s.fieldMaxInflight(c)
-			})
-			s.fieldBanner(c, "重启提示：host / port / keep-alive / 在途上限改动需重启网关；保存后页脚地址仍以实际绑定为准。")
-		}
+		})
 	})
 }
 
@@ -175,27 +169,22 @@ func (s *uiState) sectionSubtitle(section string) string {
 }
 
 // settingsField is one editable field: label with its hint icon, the control,
-// then the hint below (the design moved hints out of tooltips-only) and the
-// live error under that.
+// then the hint below and the live error under that.
 func settingsField(c *gui.Context, label, hint string, control func(), err string) {
 	t := c.Theme()
-	gui.Column(c).FillWidth().Gap(4).Children(func() {
-		gui.Row(c).Gap(spXS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, label).FontSize(fsBody)
-			if hint != "" {
-				hintIcon(c, label, hint)
-			}
-		})
+	gui.Column(c).FillWidth().Gap(spXS).Children(func() {
+		fieldLabel(c, label, hint)
 		control()
 		if err != "" {
 			gui.Row(c).Gap(3).AlignItems(gui.Center).Children(func() {
-				gui.Icon(c, iconWarning()).FontSize(10).TextColor(t.Danger).Label(label + "错误")
-				gui.Text(c, err).FontSize(fsLabel).TextColor(t.Danger)
+				gui.Icon(c, iconWarning()).FontSize(fsMicro).TextColor(t.Danger).
+					Label(label + "错误")
+				gui.Text(c, err).FontSize(fsMicro).TextColor(t.Danger).LineHeight(1.4)
 			})
 			return
 		}
 		if hint != "" {
-			gui.Text(c, hint).FontSize(fsLabel).TextColor(t.TextMuted)
+			gui.Text(c, hint).FontSize(fsMicro).TextColor(t.TextMuted).LineHeight(1.4)
 		}
 	})
 }
@@ -212,21 +201,16 @@ func settingsInput(c *gui.Context, value *string, err string) gui.Element {
 
 // fieldBanner is the section's footnote: the restart / effect sentence.
 func (s *uiState) fieldBanner(c *gui.Context, text string) {
-	t := c.Theme()
-	gui.Row(c).FillWidth().Padding(8, spM).Radius(8).Gap(spS).AlignItems(gui.Center).
-		Background(t.Warning.Alpha(0.08)).Children(func() {
-		gui.Icon(c, iconWarning()).FontSize(12).TextColor(t.Warning).Label("生效说明")
-		gui.Text(c, text).FontSize(fsLabel).TextColor(t.TextMuted)
-	})
+	warnLine(c, c.Theme().Warning, text)
 }
 
 // readOnlyRow is one non-editable location row of the 数据 section.
 func (s *uiState) readOnlyRow(c *gui.Context, label, value string) {
 	t := c.Theme()
-	gui.Row(c).FillWidth().Padding(6, 0).Gap(spM).AlignItems(gui.Center).
-		Border(1, t.Border).Radius(8).Padding(8, spM).Children(func() {
-		gui.Text(c, label).FontSize(fsBody).Width(90)
-		gui.Text(c, value).FontSize(fsBody).Font(monoFamily).TextColor(t.TextMuted).
+	gui.Row(c).FillWidth().Padding(8, spM).Gap(spM).AlignItems(gui.Center).
+		Border(1, t.Border).Radius(5).Children(func() {
+		gui.Text(c, label).FontSize(fsLabel).TextColor(t.TextMuted).Width(88)
+		gui.Text(c, value).FontSize(fsLabel).Font(monoFamily).TextColor(textSecondary(t)).
 			SingleLine().Grow(1).Tooltip(value)
 	})
 }
@@ -277,19 +261,27 @@ func (s *uiState) settingsEffectCard(c *gui.Context) {
 		}
 	}
 
-	panel(c, "生效方式", func() {
-		t := c.Theme()
-		for _, row := range rows {
-			gui.Row(c).FillWidth().Padding(4, 0).Gap(spM).AlignItems(gui.Center).Children(func() {
-				gui.Text(c, row.Label).FontSize(fsBody).Width(110)
-				gui.Text(c, row.Value).FontSize(fsBody).Font(monoFamily).Grow(1).SingleLine()
-				tone := t.Success
-				if row.Effect == "重启后生效" {
-					tone = t.Warning
+	t := c.Theme()
+	surface(c, func() {
+		panelHeader(c, "生效方式", "改动何时对数据面生效", nil)
+		gui.Column(c).FillWidth().Children(func() {
+			for i, row := range rows {
+				last := i == len(rows)-1
+				r := dataRow(c, func() {
+					gui.Text(c, row.Label).FontSize(fsLabel).TextColor(t.TextMuted).Width(120)
+					gui.Text(c, row.Value).FontSize(fsBody).Font(monoFamily).
+						Grow(1).SingleLine()
+					tone := t.Success
+					if row.Effect == "重启后生效" {
+						tone = t.Warning
+					}
+					statusBadge(c, tone, row.Effect)
+				})
+				if last {
+					r.BorderWidth(0)
 				}
-				gui.Text(c, row.Effect).FontSize(fsLabel).TextColor(tone)
-			})
-		}
+			}
+		})
 	})
 }
 
@@ -301,22 +293,30 @@ func (s *uiState) settingsDiffCard(c *gui.Context) {
 	if len(changes) == 0 {
 		return
 	}
-	panel(c, "改动预览", func() {
-		t := c.Theme()
-		gui.Column(c).FillWidth().Radius(8).Background(t.Background).Padding(spM).Gap(2).Children(func() {
-			for _, change := range changes {
+	t := c.Theme()
+	surface(c, func() {
+		panelHeader(c, "改动预览", fmt.Sprintf("%d 项待保存", len(changes)), nil)
+		gui.Column(c).FillWidth().Children(func() {
+			for i, change := range changes {
 				invalid := s.settingsFieldError(change.Field) != ""
-				gui.Row(c).FillWidth().Gap(spS).Children(func() {
-					gui.Text(c, "- "+change.Label+": "+change.From).FontSize(fsBody).
-						Font(monoFamily).TextColor(t.TextMuted).Width(280).SingleLine()
-					plus := "+" + change.To
-					if invalid {
-						gui.Text(c, plus+" 无效，不会写入").FontSize(fsBody).Font(monoFamily).
-							TextColor(t.Danger).SingleLine()
-						return
-					}
-					gui.Text(c, plus).FontSize(fsBody).Font(monoFamily).TextColor(t.Success).SingleLine()
+				last := i == len(changes)-1
+				r := dataRow(c, func() {
+					gui.Column(c).Grow(1).Gap(1).Children(func() {
+						gui.Text(c, "− "+change.Label+": "+change.From).FontSize(fsMicro).
+							Font(monoFamily).TextColor(t.TextMuted).SingleLine()
+						plus := "+" + change.To
+						if invalid {
+							gui.Text(c, plus+" 无效，不会写入").FontSize(fsBody).
+								Font(monoFamily).TextColor(t.Danger).SingleLine()
+							return
+						}
+						gui.Text(c, plus).FontSize(fsBody).Font(monoFamily).
+							TextColor(t.Success).SingleLine()
+					})
 				})
+				if last {
+					r.BorderWidth(0)
+				}
 			}
 		})
 	})
@@ -354,7 +354,8 @@ func (s *uiState) fieldMaxInflight(c *gui.Context) {
 
 func (s *uiState) fieldDefaultModel(c *gui.Context) {
 	settingsField(c, "默认模型", "请求未带 model 时使用；留空则要求显式指定", func() {
-		gui.TextInput(c, &s.defaultModel).FillWidth().Placeholder("例如 OpenAI 主号/gpt-5.6-luna")
+		gui.TextInput(c, &s.defaultModel).FillWidth().
+			Placeholder("例如 OpenAI 主号/gpt-5.6-luna")
 	}, "")
 }
 
@@ -367,14 +368,12 @@ func (s *uiState) fieldMaxBody(c *gui.Context) {
 
 func (s *uiState) fieldAllowAnonymous(c *gui.Context) {
 	checked := s.allowAnonymous
-	gui.Column(c).FillWidth().Gap(4).Children(func() {
-		gui.Row(c).Gap(spXS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "允许匿名").FontSize(fsBody)
-			hintIcon(c, "允许匿名", "不带客户端密钥也能调用数据面；仅建议回环调试时开启")
-		})
+	gui.Column(c).FillWidth().Gap(spXS).Children(func() {
+		fieldLabel(c, "允许匿名", "不带客户端密钥也能调用数据面；仅建议回环调试时开启")
 		gui.Toggle(c, &checked, "允许匿名请求")
 		s.allowAnonymous = checked
-		gui.Text(c, "仅建议回环调试时开启").FontSize(fsLabel).TextColor(c.Theme().TextMuted)
+		gui.Text(c, "仅建议回环调试时开启").FontSize(fsMicro).
+			TextColor(c.Theme().TextMuted)
 	})
 }
 

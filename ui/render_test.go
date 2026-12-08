@@ -67,6 +67,7 @@ func TestRenderPages(t *testing.T) {
 		"/providers":    "providers",
 		"/models":       "models",
 		"/route-models": "route-models",
+		"/chat":         "chat",
 		"/credentials":  "credentials",
 		"/keys":         "keys",
 		"/endpoints":    "endpoints",
@@ -91,6 +92,63 @@ func TestRenderPages(t *testing.T) {
 		_ = file.Close()
 	}
 	t.Logf("rendered %d pages to %s", len(pages), out)
+
+	// The chat test bench with one exchange: the state the page exists for.
+	state.page = "/chat"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh chat: %v", err)
+	}
+	if model := state.chatSelectedModel(); model != nil {
+		state.chatMessages = []chatMessage{
+			{ID: 1, Role: "user", Text: "用一句话介绍一下你自己，并说明你支持流式输出。", Started: time.Now().Add(-3 * time.Minute)},
+			{
+				ID: 2, Role: "assistant", InContext: true, Stream: true,
+				Text:         "我是 AdaPrune 网关。你可以在这里验证上游连通、流式首字和 token 计费；本页的每次发送都会以 /ui/chat-test 记入请求日志。",
+				Provider:     model.ProviderName,
+				ProviderKind: model.ProviderKind,
+				Model:        model.PublicName,
+				DisplayName:  model.DisplayName,
+				InputPrice:   model.InputPrice, OutputPrice: model.OutputPrice,
+				CachedPrice:  model.CachedInputPrice,
+				PromptTokens: 32, CompletionTokens: 58, Cost: 0.0004,
+				TTFT: 220 * time.Millisecond, Duration: 1450 * time.Millisecond,
+				FinishReason: "stop", Started: time.Now().Add(-3 * time.Minute),
+			},
+		}
+	}
+	tt.Frame()
+	writePNG(t, tt, filepath.Join(out, "chat-conversation.png"))
+
+	state.dark = true
+	tt.Frame()
+	writePNG(t, tt, filepath.Join(out, "chat-night.png"))
+	state.dark = false
+
+	// The same exchange where the window folds its navigation: the picker and
+	// the composer must still fit together at the minimum width.
+	tt.SetSize(760, 640)
+	tt.Frame()
+	writePNG(t, tt, filepath.Join(out, "chat-narrow.png"))
+	tt.SetSize(1280, 860)
+
+	// A failed turn: status, type, the retry action and the note that the
+	// exchange stays out of the next request.
+	if model := state.chatSelectedModel(); model != nil {
+		state.chatMessages = []chatMessage{
+			{ID: 3, Role: "user", Text: "再试一次刚才的问题。"},
+			{
+				ID: 4, Role: "assistant",
+				Provider: model.ProviderName, ProviderKind: model.ProviderKind,
+				Model: model.PublicName, DisplayName: model.DisplayName,
+				ErrText:   "upstream stream ended without a completion signal (missing finish reason)",
+				ErrStatus: 502, ErrType: "upstream_error",
+			},
+		}
+	}
+	tt.Frame()
+	writePNG(t, tt, filepath.Join(out, "chat-error.png"))
+	state.chatMessages = nil
+
 	// Selected log row: the wide-window drawer beside the table.
 	state.page = "/logs"
 	if err := state.refresh(); err != nil {

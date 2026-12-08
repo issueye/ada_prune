@@ -2,77 +2,199 @@ package ui
 
 import (
 	"fmt"
+	"strconv"
+
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/version"
 )
 
-// footer is the window's status strip: run state and endpoint on the left, the
-// changing numbers and where the data lives on the right.
-//
-// Everything that merely *reports* lives here rather than in the title bar: the
-// title bar is a drag handle, and status that moves around under the pointer is
-// hard to read.
-func (s *uiState) footer(c *gui.Context) {
+// view builds the window: the title bar the app draws itself, then the two
+// columns the design is made of — the navigation rail standing on the window
+// ground, and the workspace card floating on it with the page header, the page
+// body and the status strip inside.
+func (s *uiState) view(c *gui.Context) {
+	c.SetTheme(appTheme(s.dark))
 	t := c.Theme()
-	gui.Row(c).Height(28).FillWidth().Padding(0, spM, 0, spL).Gap(spM).
-		Background(t.Surface).AlignItems(gui.Center).Children(func() {
-		dot := t.Success
-		if s.overview.Degraded {
-			dot = t.Warning
-		}
-		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Box(c).Size(6, 6).Radius(3).Background(dot)
-			gui.Text(c, "运行中").FontSize(fsLabel).TextColor(t.TextMuted)
+	s.registerShortcuts(c)
+	gui.Column(c).Fill().Background(t.Background).Children(func() {
+		s.titleBar(c)
+		gui.Row(c).Grow(1).AlignItems(gui.Stretch).Children(func() {
+			s.railColumn(c)
+			s.workspace(c)
 		})
-		gui.Text(c, s.endpoint()).FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
-		gui.Text(c, "数据目录 "+s.overview.DataDir).FontSize(fsLabel).TextColor(t.TextMuted).
-			MaxWidth(420).SingleLine()
 
-		gui.Spacer(c)
+		// The toast stack overlays the window's top-right corner: success
+		// feedback and failures alike, so no page reserves room for either.
+		s.toastViewport(c)
 
-		gui.Text(c, fmt.Sprintf("在途 %s · 运行 %s · 存储 %s · 适配器 %d · v%s",
-			fmtInt(s.overview.Inflight),
-			fmtUptime(s.overview.UptimeSec),
-			storageLabel(s.overview.Degraded),
-			len(s.adapters),
-			version.Version,
-		)).FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
+		// The provider form is a modal so it can be opened from anywhere and
+		// cannot be confused with the page behind it. Escape or a click outside
+		// closes it (mygo clears the flag).
+		gui.Modal(c, &s.formOpen, func() {
+			s.providerDialog(c)
+		})
+		gui.Modal(c, &s.modelFormOpen, func() {
+			s.modelDialog(c)
+		})
+		gui.Modal(c, &s.discoverOpen, func() {
+			s.discoverDialog(c)
+		})
+		gui.Modal(c, &s.routeFormOpen, func() {
+			s.routeDialog(c)
+		})
+		gui.Modal(c, &s.keyFormOpen, func() {
+			s.keyDialog(c)
+		})
+		gui.Modal(c, &s.paletteOpen, func() {
+			s.paletteDialog(c)
+		})
+
+		// The destructive-action confirmation sits above everything, including
+		// the forms it may be opened from. Escape or 取消 drops the action.
+		choice := gui.AlertDialog(c, &s.confirmOpen, s.confirmTitle, s.confirmMessage,
+			"取消", s.confirmLabel)
+		if choice == 1 {
+			action := s.confirmAction
+			s.confirmAction = nil
+			if action != nil {
+				action()
+			}
+		} else if !s.confirmOpen {
+			// 取消 or Escape closed it: nothing destructive may run later.
+			s.confirmAction = nil
+		}
 	})
 }
 
-// titleBar replaces the OS title bar: brand and version on the left. It stays
-// deliberately empty otherwise — run state and counts belong to the footer.
-// The window's own controls float above it, so the padding comes from the room
-// they take.
+// workspace is the paper card: the page header, the page body and the status
+// strip all live inside it. The card is inset from the window's top, right and
+// bottom edges so the rail reads as the desk and the card as the sheet laid on
+// it.
+func (s *uiState) workspace(c *gui.Context) {
+	t := c.Theme()
+	gui.Column(c).Grow(1).FillHeight().Padding(0, spS, spS, 0).Children(func() {
+		gui.Column(c).Grow(1).FillHeight().Radius(cardRadius).
+			Background(t.Surface).Border(1, t.Border).Clip().Children(func() {
+			s.header(c)
+			gui.Divider(c)
+			s.pageBody(c)
+			gui.Divider(c)
+			s.footer(c)
+		})
+	})
+}
+
+// registerShortcuts wires the window-level keys: refresh, page jumps by number
+// and the command palette. They yield while a dialog covers the window, so a
+// stray chord never acts on the page underneath.
+func (s *uiState) registerShortcuts(c *gui.Context) {
+	c.OnShortcut(gui.Cmd, gui.KeyR, func() {
+		if s.dialogOpen() {
+			return
+		}
+		s.pageErr = ""
+		s.reload()
+	})
+	c.OnShortcut(gui.Cmd, gui.KeyK, func() {
+		if s.dialogOpen() {
+			return
+		}
+		s.paletteQuery = ""
+		s.paletteOpen = true
+	})
+	// The sidebar toggle lives on Cmd+\ : Cmd+B collides with the text editor's
+	// emacs bindings (B is caret-left), which would swallow it while typing.
+	c.OnShortcut(gui.Cmd, gui.KeyBackslash, func() {
+		if s.dialogOpen() {
+			return
+		}
+		s.toggleSidebar()
+	})
+	for i, item := range navItems() {
+		if i >= 9 {
+			break
+		}
+		key := gui.Key1 + gui.Key(i)
+		target := item.Path
+		c.OnShortcut(gui.Cmd, key, func() {
+			if s.dialogOpen() {
+				return
+			}
+			s.navigate(target)
+		})
+	}
+}
+
+// pageBody switches on the current page; each page lives in its own file.
+func (s *uiState) pageBody(c *gui.Context) {
+	switch s.page {
+	case "/logs":
+		s.logsPage(c)
+	case "/usage":
+		s.usagePage(c)
+	case "/providers":
+		s.providersPage(c)
+	case "/models":
+		s.modelsPage(c)
+	case "/route-models":
+		s.routeModelsPage(c)
+	case "/chat":
+		s.chatPage(c)
+	case "/credentials":
+		s.credentialsPage(c)
+	case "/keys":
+		s.keysPage(c)
+	case "/endpoints":
+		s.endpointsPage(c)
+	case "/settings":
+		s.settingsPage(c)
+	case "/about":
+		s.aboutPage(c)
+	default:
+		s.dashboardPage(c)
+	}
+}
+
+// fmtUptime renders seconds as a compact uptime.
+func fmtUptime(seconds int64) string {
+	switch {
+	case seconds < 60:
+		return fmt.Sprintf("%ds", seconds)
+	case seconds < 3600:
+		return fmt.Sprintf("%dm", seconds/60)
+	case seconds < 86400:
+		return fmt.Sprintf("%dh%02dm", seconds/3600, (seconds%3600)/60)
+	default:
+		return fmt.Sprintf("%dd%02dh", seconds/86400, (seconds%86400)/3600)
+	}
+}
+
+// titleBar is the window's own drag strip: the palette's doorway on the left,
+// the theme switch on the right, and nothing that reports — run state and
+// counts belong to the status strip at the foot of the workspace card. The
+// window's own controls float above it, so its padding comes from the room they
+// take.
 func (s *uiState) titleBar(c *gui.Context) {
 	t := c.Theme()
 	bar := c.TitleBar()
 	height := bar.Height
-	if height < 44 {
-		height = 44
+	if height < 36 {
+		height = 36
 	}
 
-	gui.Row(c).Height(height).Padding(0, bar.Right+spM, 0, bar.Left+spM).DragWindow().
-		Background(t.Surface).AlignItems(gui.Center).Children(func() {
-		gui.Row(c).Gap(9).AlignItems(gui.Center).Children(func() {
-			gui.Box(c).Size(24, 24).Radius(7).Center().Background(t.Accent).
-				Children(func() {
-					gui.Text(c, "A").FontSize(fsCard).Bold().TextColor(t.AccentText)
-				})
-			gui.Text(c, "AdaPrune").FontSize(fsCard).Bold().SingleLine()
-			pill(c, "v"+version.Version, t.TextMuted, t.TextMuted.Alpha(0.1))
-		})
-
-		// The palette's doorway sits in the title bar so it is reachable from
+	gui.Row(c).Height(height).FillWidth().Padding(0, bar.Right+spS, 0, bar.Left+10).
+		DragWindow().Background(t.Background).AlignItems(gui.Center).Children(func() {
+		// The palette's doorway sits in the chrome so it is reachable from
 		// every page without hunting for a shortcut.
-		search := gui.Row(c).Width(320).Height(28).Radius(8).Padding(0, 9).Gap(7).
-			Border(1, t.Border).Background(t.SurfaceHover).AlignItems(gui.Center).
+		search := gui.Row(c).Width(272).Height(26).Radius(5).Padding(0, 8).Gap(6).
+			Border(1, t.Border).Background(t.Surface).AlignItems(gui.Center).
 			Cursor(gui.CursorPointer)
 		search.Children(func() {
-			gui.Icon(c, iconSearch()).FontSize(13).TextColor(t.TextMuted)
-			gui.Text(c, "搜索页面、上游或模型").FontSize(fsBody).TextColor(t.TextMuted).SingleLine()
+			gui.Icon(c, iconSearch()).FontSize(fsLabel).TextColor(t.TextMuted)
+			gui.Text(c, "搜索页面、上游或模型").FontSize(fsLabel).TextColor(t.TextMuted).
+				SingleLine()
 			gui.Spacer(c)
-			gui.Text(c, "Ctrl K").FontSize(9).TextColor(t.TextMuted)
+			gui.Text(c, "Ctrl K").FontSize(fsMicro).Font(monoFamily).TextColor(textFaint(t))
 		})
 		if search.Clicked() {
 			s.paletteQuery = ""
@@ -80,17 +202,153 @@ func (s *uiState) titleBar(c *gui.Context) {
 		}
 
 		gui.Spacer(c)
+
 		label := "切换到深色"
 		if s.dark {
 			label = "切换到浅色"
 		}
-		b := gui.Button(c, "").Padding(2, 6)
+		b := gui.Button(c, "").Padding(1, 6)
 		b.Children(func() {
-			gui.Icon(c, iconTheme()).FontSize(15).TextColor(t.TextMuted).Label(label).Tooltip(label)
+			gui.Icon(c, iconTheme()).FontSize(fsBody).TextColor(t.TextMuted).
+				Label(label).Tooltip(label)
 		})
 		if b.Clicked() {
 			s.toggleTheme()
 		}
+	})
+}
+
+// railColumn measures the rail and builds it. The width is the only thing the
+// rest of the window sees; the folding decision itself belongs to sidebar.
+func (s *uiState) railColumn(c *gui.Context) {
+	// The design's portrait variant folds the rail by itself below the wide
+	// breakpoint — the user's preference still wins on a wide window.
+	folded := s.sidebarCollapsed
+	width := railWidth
+	if w, _ := c.Size(); w < railBreakPnt {
+		folded = true
+	}
+	if folded {
+		width = railFoldedW
+	}
+	gui.Column(c).Width(width).FillHeight().Children(func() {
+		s.sidebar(c, folded)
+	})
+}
+
+// header is the page's masthead: the title, its one-line subtitle, then the
+// actions the current page owns — the create buttons, filters and toggles live
+// here so every page's primary move sits in the same place. It is compact on
+// purpose: the card's own hairlines carry the structure, and a masthead tall
+// enough to be a hero would push the data off a 640px window.
+func (s *uiState) header(c *gui.Context) {
+	t := c.Theme()
+	meta, ok := pageTitles[s.page]
+	if !ok {
+		meta = pageTitle{"", "总览", ""}
+	}
+	gui.Row(c).FillWidth().Padding(9, spXL, 9, spXL).Gap(spL).
+		AlignItems(gui.Center).Children(func() {
+		gui.Row(c).Gap(spS).AlignItems(gui.Baseline).Grow(1).Children(func() {
+			gui.Text(c, meta.Title).FontSize(fsSection).Bold().SingleLine()
+			gui.Text(c, meta.Subtitle).FontSize(fsLabel).TextColor(t.TextMuted).
+				SingleLine()
+		})
+		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
+			s.pageActions(c)
+			if s.loading {
+				gui.Spinner(c)
+			}
+			b := gui.Button(c, "").Padding(1, 5)
+			b.Children(func() {
+				gui.Icon(c, iconRefresh()).FontSize(fsBody).TextColor(t.TextMuted).
+					Label("刷新").Tooltip("刷新当前页 (Ctrl+R)")
+			})
+			if b.Clicked() {
+				s.pageErr = ""
+				s.reload()
+			}
+		})
+	})
+}
+
+// pageActions renders the current page's own controls in the header: the move
+// the page exists for, one click away from anywhere on it.
+func (s *uiState) pageActions(c *gui.Context) {
+	t := c.Theme()
+	switch s.page {
+	case "/", "/providers":
+		if primaryIconButton(c, iconPlus(), "新建供应商").Clicked() {
+			s.openNewProvider()
+		}
+	case "/logs":
+		// The tail follows the 5s poll while on; off means the table only
+		// moves when the user refreshes, so a row stays put to read.
+		live := s.liveTail
+		gui.Toggle(c, &live, "实时刷新")
+		s.liveTail = live
+	case "/models":
+		if iconButton(c, iconDownload(), "从上游拉取").Clicked() {
+			s.openDiscover()
+		}
+		if primaryIconButton(c, iconPlus(), "添加模型").Clicked() {
+			s.openModelForm()
+		}
+	case "/route-models":
+		if primaryIconButton(c, iconPlus(), "新建路由模型").Clicked() {
+			s.openRouteForm()
+		}
+	case "/keys":
+		if primaryIconButton(c, iconPlus(), "新建客户端密钥").Clicked() {
+			s.openKeyForm()
+		}
+	case "/credentials":
+		if iconButton(c, iconRefresh(), "刷新额度").Clicked() {
+			s.run("刷新额度", func() error {
+				_, err := s.app.Admin.RefreshAllUsage(s.ctx())
+				return err
+			})
+		}
+	case "/settings":
+		if n := s.dirtySettingsCount(); n > 0 {
+			pill(c, fmt.Sprintf("未保存 %d 项", n), t.Warning, washTone(t.Warning))
+		}
+		if gui.Button(c, "重新载入").Clicked() {
+			s.settingsError = ""
+			s.reload()
+		}
+		if gui.PrimaryButton(c, "保存").Clicked() {
+			s.saveSettings()
+		}
+	}
+}
+
+// footer is the workspace card's status strip: the run state and the bound
+// address on the left, the changing numbers on the right. It sits inside the
+// card, under a hairline, so the page above it is the only thing that scrolls.
+func (s *uiState) footer(c *gui.Context) {
+	t := c.Theme()
+	gui.Row(c).Height(30).FillWidth().Padding(0, spXL).Gap(spM).
+		AlignItems(gui.Center).Children(func() {
+		dot := t.Success
+		if s.overview.Degraded {
+			dot = t.Warning
+		}
+		gui.Row(c).Gap(6).AlignItems(gui.Center).Children(func() {
+			gui.Box(c).Size(6, 6).Radius(3).Background(dot)
+			gui.Text(c, "网关运行中").FontSize(fsLabel).TextColor(textSecondary(t))
+		})
+		gui.Text(c, s.endpoint()).FontSize(fsLabel).Font(monoFamily).
+			TextColor(t.TextMuted).SingleLine()
+		gui.Text(c, "· 在途 "+fmtInt(s.overview.Inflight)).FontSize(fsLabel).
+			Font(monoFamily).TextColor(t.TextMuted)
+		gui.Text(c, "· 运行 "+fmtUptime(s.overview.UptimeSec)).FontSize(fsLabel).
+			Font(monoFamily).TextColor(t.TextMuted)
+
+		gui.Spacer(c)
+
+		gui.Text(c, fmt.Sprintf("适配器 %d · v%s", len(s.adapters), version.Version)).
+			FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
 	})
 }
 
@@ -112,84 +370,28 @@ func (s *uiState) endpoint() string {
 	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
-// header is the page's masthead: kicker, title, subtitle, then the actions the
-// current page owns — the create buttons and toggles live here so every page's
-// primary move sits in the same place, as the design's per-page right column
-// does.
-func (s *uiState) header(c *gui.Context) {
-	t := c.Theme()
-	meta, ok := pageTitles[s.page]
-	if !ok {
-		meta = pageTitle{"", "总览", ""}
+// endpointHostPort is the bound address without the scheme, the way a client
+// types it into a base URL field.
+func (s *uiState) endpointHostPort() string {
+	host := s.boundHost
+	if host == "" {
+		host = s.overview.Host
 	}
-	gui.Column(c).FillWidth().Children(func() {
-		gui.Row(c).Padding(32, spM, spL, spM).Gap(spM).AlignItems(gui.Center).Children(func() {
-			gui.Column(c).Gap(2).Children(func() {
-				if meta.Kicker != "" {
-					gui.Text(c, meta.Kicker).FontSize(9).TextColor(t.TextMuted).LetterSpacing(0.4)
-				}
-				gui.Text(c, meta.Title).FontSize(fsPage).Bold().LineHeight(1.1)
-				gui.Text(c, meta.Subtitle).FontSize(12).TextColor(t.TextMuted)
-			})
-			gui.Spacer(c)
-			s.pageActions(c)
-			if s.loading {
-				gui.Spinner(c)
-			}
-			if iconButton(c, iconRefresh(), "刷新").Clicked() {
-				s.pageErr = ""
-				s.reload()
-			}
-		})
-	})
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := s.boundPort
+	if port == 0 {
+		port = s.overview.Port
+	}
+	return host + ":" + strconv.Itoa(port)
 }
 
-// pageActions renders the current page's own controls in the header: the move
-// the page exists for, one click away from anywhere on it.
-func (s *uiState) pageActions(c *gui.Context) {
-	switch s.page {
-	case "/":
-		if primaryIconButton(c, iconPlus(), "新建供应商").Clicked() {
-			s.openNewProvider()
-		}
-	case "/providers":
-		if primaryIconButton(c, iconPlus(), "新建供应商").Clicked() {
-			s.openNewProvider()
-		}
-	case "/logs":
-		// The tail follows the 5s poll while on; off means the table only
-		// moves when the user refreshes, so a row stays put to read.
-		live := s.liveTail
-		gui.Toggle(c, &live, "实时刷新")
-		s.liveTail = live
-	case "/models":
-		if iconButton(c, iconDownload(), "从上游拉取").Clicked() {
-			s.openDiscover()
-		}
-		if primaryIconButton(c, iconPlus(), "添加模型").Clicked() {
-			s.openModelForm()
-		}
-	case "/keys":
-		if primaryIconButton(c, iconPlus(), "新建客户端密钥").Clicked() {
-			s.openKeyForm()
-		}
-	case "/credentials":
-		if iconButton(c, iconRefresh(), "刷新额度").Clicked() {
-			s.run("刷新额度", func() error {
-				_, err := s.app.Admin.RefreshAllUsage(s.ctx())
-				return err
-			})
-		}
-	case "/settings":
-		if n := s.dirtySettingsCount(); n > 0 {
-			pill(c, fmt.Sprintf("未保存 %d 项", n), c.Theme().Warning, c.Theme().Warning.Alpha(0.12))
-		}
-		if gui.Button(c, "重新载入").Clicked() {
-			s.settingsError = ""
-			s.reload()
-		}
-		if gui.PrimaryButton(c, "保存").Clicked() {
-			s.saveSettings()
-		}
-	}
+// pageScroll is the standard scrollable page body: the page's content in one
+// scrollport under the fixed header, with the design's gutter.
+func (s *uiState) pageScroll(c *gui.Context, fn func()) {
+	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
+		gui.Column(c).FillWidth().Padding(spL, spXL, spXL, spXL).Gap(spM).
+			Children(fn)
+	})
 }

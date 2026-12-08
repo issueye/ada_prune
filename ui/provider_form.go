@@ -18,16 +18,11 @@ func (s *uiState) providerDialog(c *gui.Context) {
 	}
 
 	gui.Column(c).Width(640).Gap(spM).Children(func() {
-		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, title).FontSize(15).Bold()
-			hintIcon(c, "表单", "先选类型再选协议或适配器；密钥加密存储，出参恒为掩码。")
-		})
+		dialogHeader(c, title,
+			"先选类型再选协议或适配器；密钥加密存储，出参恒为掩码。")
 
 		if s.formError != "" {
-			gui.Row(c).FillWidth().Padding(6, 10).Radius(8).
-				Background(t.Danger.Alpha(0.1)).Children(func() {
-				gui.Text(c, s.formError).FontSize(11).TextColor(t.Danger).SingleLine()
-			})
+			noticeLine(c, t.Danger, s.formError)
 		}
 
 		// 名称与类型同行；其余字段各独占一排，长输入有完整的宽度。
@@ -124,7 +119,7 @@ func (s *uiState) providerProtocolField(c *gui.Context) {
 		// The list can refresh while the form is open; the dialog must not
 		// dereference a provider that is gone.
 		fieldWith(c, "协议", "供应商已不在列表中", func() {
-			gui.Text(c, "无法显示协议，请关闭后重新打开").FontSize(11).TextColor(c.Theme().TextMuted)
+			gui.Text(c, "无法显示协议，请关闭后重新打开").FontSize(fsLabel).TextColor(c.Theme().TextMuted)
 		})
 		return
 	}
@@ -139,7 +134,7 @@ func (s *uiState) providerProtocolField(c *gui.Context) {
 		return
 	}
 	fieldWith(c, "协议", "由该供应商的适配器决定，不可修改", func() {
-		gui.Text(c, s.providerProtocolLabel(*p)).FontSize(11).TextColor(c.Theme().TextMuted)
+		gui.Text(c, s.providerProtocolLabel(*p)).FontSize(fsLabel).TextColor(c.Theme().TextMuted)
 	})
 }
 
@@ -169,7 +164,7 @@ func (s *uiState) adapterChoices() string {
 func (s *uiState) reverseProxySelect(c *gui.Context) {
 	adapters := s.reverseProxyAdapters()
 	if len(adapters) == 0 {
-		gui.Text(c, "没有已注册的反代适配器").FontSize(11).TextColor(c.Theme().TextMuted)
+		gui.Text(c, "没有已注册的反代适配器").FontSize(fsLabel).TextColor(c.Theme().TextMuted)
 		return
 	}
 	labels := make([]string, 0, len(adapters))

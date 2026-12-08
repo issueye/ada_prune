@@ -15,149 +15,203 @@ import (
 // its master-detail drawer.
 func (s *uiState) logsPage(c *gui.Context) {
 	t := c.Theme()
-	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		gui.Column(c).FillWidth().Padding(32, spL, spL, 32).Gap(spM).Children(func() {
-			s.errorLine(c)
+	s.pageScroll(c, func() {
+		s.errorLine(c)
 
-			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-				gui.Text(c, "端点").FontSize(fsBody).TextColor(t.TextMuted)
-				endpoints := []string{"全部", "/v1/chat/completions", "/v1/responses", "/v1/messages"}
-				selected := s.logEndpoint
-				if gui.Select(c, &selected, endpoints).Changed() || selected != s.logEndpoint {
-					s.logEndpoint = selected
-					s.logPage = 1
-					s.reload()
-				}
-				gui.Text(c, "状态").FontSize(fsBody).TextColor(t.TextMuted)
-				statuses := []string{"全部", "2xx", "4xx", "5xx"}
-				status := s.logStatus
-				if gui.Select(c, &status, statuses).Changed() || status != s.logStatus {
-					s.logStatus = status
-					s.logPage = 1
-					s.reload()
-				}
-				gui.Spacer(c)
-				shown := int64(len(s.logs.Rows))
-				pill(c, fmt.Sprintf("%s / %s", fmtInt(shown), fmtInt(s.logs.Total)),
-					t.TextMuted, t.TextMuted.Alpha(0.1))
-			})
-
-			rows := s.logs.Rows
-			if len(rows) == 0 {
-				card(c, func() {
-					emptyState(c, "还没有请求", "把下游工具的 Base URL 指向本服务即可")
+		rows := s.logs.Rows
+		if len(rows) == 0 {
+			surface(c, func() {
+				panelHeader(c, "请求日志", "最近的网关调用", nil)
+				panelBody(c, func() {
+					emptyPanel(c, iconLogs(), "还没有请求",
+						"把下游工具的 Base URL 指向本服务，第一笔调用就会出现在这里", nil)
 				})
+			})
+			return
+		}
+
+		wide := false
+		compact := false
+		if w, _ := c.Size(); w >= 1360 {
+			wide = true
+		} else if w < 1040 {
+			// The full six-column set needs ~460 DIPs of table plus the model
+			// column; below this width it would clip its right edge, so the
+			// table drops its secondary columns and the drawer keeps the detail.
+			compact = true
+		}
+
+		if wide && s.logSel >= 0 && s.logSel < len(rows) {
+			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
+				gui.Column(c).Grow(1).Children(func() { s.logTableCard(c, rows, compact, wide) })
+				s.logDrawer(c, rows[s.logSel])
+			})
+			return
+		}
+
+		s.logTableCard(c, rows, compact, wide)
+
+		// Narrow windows keep the detail below the table: a 360px drawer
+		// would leave less than the table's fixed columns need.
+		if s.logSel >= 0 && s.logSel < len(rows) {
+			s.logDetail(c, rows[s.logSel])
+		}
+	})
+	_ = t
+}
+
+// logTableCard is the filtered call list: the filter bar in the surface's
+// header, the table, the pager, and the totals under its footer rule.
+func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact, wide bool) {
+	t := c.Theme()
+	surface(c, func() {
+		// The header carries the filters themselves: a list surfaces its
+		// scope where a title would otherwise sit.
+		gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(spS).
+			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
+			AlignItems(gui.Center).Children(func() {
+			gui.Text(c, "请求日志").FontSize(fsCard).Bold().SingleLine()
+			gui.Text(c, "端点").FontSize(fsLabel).TextColor(t.TextMuted)
+			// The last entry is the desktop's conversation test bench: it
+			// enters the relay in-process, but its rows are real upstream
+			// calls and stay filterable alongside client traffic.
+			endpoints := []string{"全部", "/v1/chat/completions", "/v1/responses",
+				"/v1/messages", "/ui/chat-test"}
+			selected := s.logEndpoint
+			if gui.Select(c, &selected, endpoints).Width(176).Changed() || selected != s.logEndpoint {
+				s.logEndpoint = selected
+				s.logPage = 1
+				s.reload()
+			}
+			gui.Text(c, "状态").FontSize(fsLabel).TextColor(t.TextMuted)
+			statuses := []string{"全部", "2xx", "4xx", "5xx"}
+			status := s.logStatus
+			if gui.Select(c, &status, statuses).Width(92).Changed() || status != s.logStatus {
+				s.logStatus = status
+				s.logPage = 1
+				s.reload()
+			}
+			gui.Spacer(c)
+			countBadge(c, fmt.Sprintf("%s / %s", fmtInt(int64(len(rows))),
+				fmtInt(s.logs.Total)))
+		})
+
+		s.logTable.Selected = &s.logSel
+		s.logTable.Key = func(i int) any {
+			if i >= 0 && i < len(rows) {
+				return rows[i].ID
+			}
+			return i
+		}
+		cols := []gui.TableColumn{
+			{Title: "时间", Width: 74},
+			{Title: "模型"},
+			{Title: "状态", Width: 66},
+			{Title: "TTFT", Width: 62, Align: gui.End},
+			{Title: "耗时", Width: 62, Align: gui.End},
+			{Title: "费用", Width: 68, Align: gui.End},
+		}
+		if compact {
+			cols = []gui.TableColumn{
+				{Title: "时间", Width: 70},
+				{Title: "模型"},
+				{Title: "状态", Width: 64},
+				{Title: "费用", Width: 62, Align: gui.End},
+			}
+		}
+		// The table scrolls inside its card, so the pager stays in view
+		// however many rows a page holds. tableHead is the header band and
+		// its rule; logRow is a two-line row at the design's density.
+		const tableHead, logRow = 40, 44
+		_, winH := c.Size()
+		tableHeight := float32(len(rows))*logRow + tableHead
+		if limit := float32(winH) - 300; tableHeight > limit {
+			tableHeight = limit
+		}
+		if tableHeight < 180 {
+			tableHeight = 180
+		}
+		gui.Table(c, &s.logTable, cols, len(rows), func(row, col int) {
+			if row < 0 || row >= len(rows) {
 				return
 			}
-
-			wide := false
-			compact := false
-			if w, _ := c.Size(); w >= 1410 {
-				wide = true
-			} else if w < 1040 {
-				// The full ten-column set needs ~736 DIPs of table; below this
-				// width it would clip its right edge, so the table drops its
-				// secondary columns and the drawer keeps the detail.
-				compact = true
+			entry := rows[row]
+			selected := row == s.logSel
+			primary, secondary := rowColors(c, selected)
+			// The compact table renumbers: col is the visible column, data the
+			// field it shows.
+			data := col
+			if compact {
+				data = []int{0, 1, 2, 9}[col]
 			}
-			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
-				gui.Column(c).Grow(1).Gap(spM).Children(func() {
-					s.logTable.Selected = &s.logSel
-					s.logTable.Key = func(i int) any {
-						if i >= 0 && i < len(rows) {
-							return rows[i].ID
-						}
-						return i
+			switch data {
+			case 0:
+				gui.Text(c, time.UnixMilli(entry.TS).Format("15:04:05")).FontSize(fsMicro).
+					Font(monoFamily).TextColor(secondary)
+			case 1:
+				name := s.modelDisplayName(entry.Model)
+				gui.Column(c).Gap(0).Children(func() {
+					gui.Text(c, name).FontSize(fsBody).LineHeight(1.2).
+						TextColor(primary).SingleLine()
+					if name != entry.Model {
+						gui.Text(c, entry.Model).FontSize(fsMicro).LineHeight(1.2).
+							TextColor(secondary).SingleLine()
 					}
-					card(c, func() {
-						cols := []gui.TableColumn{
-							{Title: "时间", Width: 76},
-							{Title: "端点", Width: 120},
-							{Title: "对外模型", Width: 150},
-							{Title: "状态", Width: 56},
-							{Title: "流", Width: 34, Align: gui.End},
-							{Title: "耗时", Width: 60, Align: gui.End},
-							{Title: "TTFT", Width: 60, Align: gui.End},
-							{Title: "输入", Width: 60, Align: gui.End},
-							{Title: "输出", Width: 60, Align: gui.End},
-							{Title: "费用", Align: gui.End},
-						}
-						if compact {
-							cols = []gui.TableColumn{
-								{Title: "时间", Width: 76},
-								{Title: "端点", Width: 110},
-								{Title: "对外模型", Width: 150},
-								{Title: "状态", Width: 56},
-								{Title: "耗时", Width: 60, Align: gui.End},
-								{Title: "费用", Align: gui.End},
-							}
-						}
-						gui.Table(c, &s.logTable, cols, len(rows), func(row, col int) {
-							if row < 0 || row >= len(rows) {
-								return
-							}
-							entry := rows[row]
-							selected := row == s.logSel
-							primary, secondary := rowColors(c, selected)
-							// The compact table renumbers: col is the visible
-							// column, data the field it shows.
-							data := col
-							if compact {
-								data = []int{0, 1, 2, 3, 5, 9}[col]
-							}
-							switch data {
-							case 0:
-								gui.Text(c, time.UnixMilli(entry.TS).Format("15:04:05")).FontSize(fsBody).
-									Font(monoFamily).TextColor(primary)
-							case 1:
-								gui.Text(c, shortEndpoint(entry.Endpoint)).FontSize(fsBody).
-									TextColor(secondary).SingleLine()
-							case 2:
-								gui.Text(c, entry.Model).FontSize(fsBody).TextColor(primary).SingleLine()
-							case 3:
-								// The verdict is a chip, the way the design's log
-								// reads: one glance per row, color carries it.
-								statusPillCode(c, entry.StatusCode, selected)
-							case 4:
-								stream := ""
-								if entry.Stream {
-									stream = "SSE"
-								}
-								gui.Text(c, stream).FontSize(fsBody).TextColor(secondary)
-							case 5:
-								gui.Text(c, fmtDuration(entry.DurationMs)).FontSize(fsBody).
-									Font(monoFamily).TextColor(secondary)
-							case 6:
-								gui.Text(c, fmtDuration(entry.TTFTMs)).FontSize(fsBody).
-									Font(monoFamily).TextColor(secondary)
-							case 7:
-								gui.Text(c, fmtTokens(entry.InputTokens)).FontSize(fsBody).
-									Font(monoFamily).TextColor(secondary)
-							case 8:
-								gui.Text(c, fmtTokens(entry.OutputTokens)).FontSize(fsBody).
-									Font(monoFamily).TextColor(secondary)
-							case 9:
-								gui.Text(c, "$"+fmtMoney(entry.Cost)).FontSize(fsBody).
-									Font(monoFamily).TextColor(secondary)
-							}
-						})
-					})
-
-					// History is a page flip away; the strip sits below the table.
-					s.logPager(c)
 				})
-				if wide && s.logSel >= 0 && s.logSel < len(rows) {
-					s.logDrawer(c, rows[s.logSel])
-				}
-			})
-
-			// Narrow windows keep the detail below the table: a 360px drawer
-			// would leave less than the table's fixed columns need.
-			if !wide && s.logSel >= 0 && s.logSel < len(rows) {
-				s.logDetail(c, rows[s.logSel])
+			case 2:
+				// The verdict is a chip, the way the design's log reads: one
+				// glance per row, color carries it.
+				statusPillCode(c, entry.StatusCode, selected)
+			case 3:
+				gui.Text(c, fmtDuration(entry.TTFTMs)).FontSize(fsBody).
+					Font(monoFamily).TextColor(secondary)
+			case 4:
+				gui.Text(c, fmtDuration(entry.DurationMs)).FontSize(fsBody).
+					Font(monoFamily).TextColor(secondary)
+			case 9:
+				gui.Text(c, "$"+fmtMoney(entry.Cost)).FontSize(fsBody).
+					Font(monoFamily).TextColor(secondary)
 			}
+		}).Height(tableHeight)
+
+		// History is a page flip away; the strip sits under the table.
+		gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(6).
+			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+			AlignItems(gui.Center).Children(func() {
+			s.logPagerInline(c)
 		})
 	})
+}
+
+// logPagerInline is the pager's contents, for a strip the card already frames.
+func (s *uiState) logPagerInline(c *gui.Context) {
+	t := c.Theme()
+	move := func(label string, target int, disabled bool) {
+		b := gui.Button(c, label).FontSize(fsMicro).Padding(0, 6)
+		if disabled {
+			b.Disabled(true)
+		}
+		if b.Clicked() {
+			s.moveLogPage(target)
+		}
+	}
+	page, pages := s.logPage, s.logTotalPages()
+	move("首页", 1, page <= 1)
+	move("上一页", page-1, page <= 1)
+	gui.Text(c, fmt.Sprintf("第 %d / %d 页", page, pages)).
+		FontSize(fsMicro).TextColor(textSecondary(t)).Font(monoFamily).SingleLine()
+	move("下一页", page+1, page >= pages)
+	move("末页", pages, page >= pages)
+	gui.Spacer(c)
+	gui.Text(c, "每页").FontSize(fsMicro).TextColor(t.TextMuted)
+	size := strconv.Itoa(s.logPageSize)
+	if gui.Select(c, &size, logPageSizeOptions).Width(72).Changed() {
+		if n, err := strconv.Atoi(size); err == nil {
+			s.setLogPageSize(n)
+		}
+	}
+	gui.Text(c, fmt.Sprintf("共 %d 条", s.logs.Total)).FontSize(fsMicro).
+		Font(monoFamily).TextColor(t.TextMuted).SingleLine()
 }
 
 // shortEndpoint trims the /v1 prefix the log table does not need; the drawer
@@ -166,17 +220,17 @@ func shortEndpoint(endpoint string) string {
 	return strings.TrimPrefix(endpoint, "/v1")
 }
 
-// logPager is the log table's pagination strip: one flip to any page of the
-// filtered history, with the page size beside the totals.
+// logPager is the log table's standalone pagination strip, for the page's own
+// layout outside a card.
 func (s *uiState) logPager(c *gui.Context) {
 	pager(c, s.logPage, s.logTotalPages(),
 		fmt.Sprintf("共 %d 条", s.logs.Total),
 		func() {
-			gui.Text(c, "每页").FontSize(fsLabel).TextColor(c.Theme().TextMuted)
+			gui.Text(c, "每页").FontSize(fsMicro).TextColor(c.Theme().TextMuted)
 			// The select speaks in strings; the state keeps the number. A new
 			// size reopens on page 1, the newest rows.
 			size := strconv.Itoa(s.logPageSize)
-			if gui.Select(c, &size, logPageSizeOptions).Width(88).Changed() {
+			if gui.Select(c, &size, logPageSizeOptions).Width(76).Changed() {
 				if n, err := strconv.Atoi(size); err == nil {
 					s.setLogPageSize(n)
 				}
@@ -188,40 +242,42 @@ func (s *uiState) logPager(c *gui.Context) {
 // logDetail is the narrow-window detail: the same sections as the drawer, but
 // below the table where a fixed-width column would not fit.
 func (s *uiState) logDetail(c *gui.Context, r store.RequestRow) {
-	panel(c, "请求 · "+time.UnixMilli(r.TS).Format("01-02 15:04:05"), func() {
-		s.logDetailSections(c, r)
+	surface(c, func() {
+		panelHeader(c, "请求详情", time.UnixMilli(r.TS).Format("01-02 15:04:05"), func() {
+			if glyphButton(c, iconClose(), "关闭请求详情", "关闭").Clicked() {
+				s.logSel = -1
+			}
+		})
+		panelBody(c, func() {
+			s.logDetailSections(c, r)
+		})
 	})
 }
 
-// logDrawer is the wide-window detail: a 360px card beside the table, keeping
-// the list in view while a row is inspected.
+// logDrawer is the wide-window detail: a 360px surface beside the table,
+// keeping the list in view while a row is inspected. Its body scrolls on its
+// own so the copy action stays reachable under a fixed footer rule.
 func (s *uiState) logDrawer(c *gui.Context, r store.RequestRow) {
-	t := c.Theme()
-	gui.Column(c).Width(360).Children(func() {
-		card(c, func() {
-			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-				gui.Column(c).Gap(2).Children(func() {
-					gui.Text(c, "请求详情").FontSize(fsCard).Bold()
-					gui.Text(c, time.UnixMilli(r.TS).Format("01-02 15:04:05")).
-						FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted)
+	gui.Column(c).Width(360).FillHeight().Children(func() {
+		surfaceWidth(c, 360, func() {
+			panelHeader(c, "请求详情", time.UnixMilli(r.TS).Format("01-02 15:04:05"),
+				func() {
+					if glyphButton(c, iconClose(), "关闭请求详情", "关闭").Clicked() {
+						s.logSel = -1
+					}
 				})
-				gui.Spacer(c)
-				close := gui.Button(c, "").Padding(2, 5)
-				close.Children(func() {
-					gui.Icon(c, iconClose()).FontSize(14).TextColor(t.TextMuted).
-						Label("关闭请求详情")
+			gui.Scroll(c).FillWidth().Grow(1).Children(func() {
+				panelBody(c, func() {
+					s.logDetailSections(c, r)
 				})
-				if close.Clicked() {
-					s.logSel = -1
+			})
+			panelFooter(c, "", func() {
+				if iconButton(c, iconCopy(), "复制请求 ID").FontSize(fsMicro).
+					Padding(1, 8).Clicked() {
+					c.WriteClipboard(fmt.Sprintf("%d", r.ID))
+					s.flash("已复制到剪贴板", false)
 				}
 			})
-			gui.Divider(c)
-			s.logDetailSections(c, r)
-			gui.Spacer(c)
-			if gui.Button(c, "复制请求 ID").Clicked() {
-				c.WriteClipboard(fmt.Sprintf("%d", r.ID))
-				s.flash("已复制到剪贴板", false)
-			}
 		})
 	})
 }
@@ -233,18 +289,18 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 	t := c.Theme()
 
 	// Verdict chips.
-	gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
+	gui.Row(c).FillWidth().Gap(spXS).Wrap().Children(func() {
 		statusPillCode(c, r.StatusCode, false)
 		if r.Stream {
 			infoChip(c, "SSE")
 		}
 		if r.ClientDisconnected {
-			pill(c, "客户端断开", t.Warning, t.Warning.Alpha(0.12))
+			statusBadge(c, t.Warning, "客户端断开")
 		}
 	})
 
 	// Routing: what served the call.
-	gui.Column(c).Gap(spXS).Children(func() {
+	gui.Column(c).FillWidth().Gap(3).Children(func() {
 		s.infoRow(c, "请求 ID", fmt.Sprintf("%d", r.ID))
 		if r.ProviderName != nil {
 			s.infoRow(c, "上游", *r.ProviderName)
@@ -263,20 +319,14 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 	gui.Divider(c)
 
 	// The time line: first token and completion against the whole duration.
-	gui.Text(c, "时间线").FontSize(fsBody).Bold()
+	sectionKicker(c, "时间线")
 	s.timelineRow(c, "首字", r.TTFTMs, r.DurationMs)
 	s.timelineRow(c, "完成", r.DurationMs, r.DurationMs)
-	gui.Row(c).Gap(spM).Children(func() {
-		gui.Text(c, "耗时 "+fmtDuration(r.DurationMs)).FontSize(fsLabel).Font(monoFamily).
-			TextColor(t.TextMuted)
-		gui.Text(c, "TTFT "+fmtDuration(r.TTFTMs)).FontSize(fsLabel).Font(monoFamily).
-			TextColor(t.TextMuted)
-	})
 
 	gui.Divider(c)
 
 	// Usage and cost.
-	gui.Text(c, "用量与费用").FontSize(fsBody).Bold()
+	sectionKicker(c, "用量与费用")
 	gui.Row(c).FillWidth().Gap(spM).Children(func() {
 		s.usageCol(c, "输入", fmtTokens(r.InputTokens))
 		s.usageCol(c, "缓存", fmtTokens(r.CachedTokens))
@@ -290,28 +340,25 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 	// How the stream ended: the design's finish banner. A failure names
 	// itself; a clean stop says no fallback fired.
 	if r.ErrorType != "" {
-		gui.Row(c).FillWidth().Padding(8, spM).Radius(8).Gap(spS).AlignItems(gui.Center).
-			Background(t.Danger.Alpha(0.1)).Children(func() {
-			gui.Icon(c, iconWarning()).FontSize(12).TextColor(t.Danger).Label("失败")
-			gui.Text(c, "失败 · "+r.ErrorType).FontSize(fsBody).TextColor(t.Danger)
-		})
+		warnLine(c, t.Danger, "失败 · "+r.ErrorType)
 	} else if r.FinishReason != "" {
-		gui.Row(c).FillWidth().Padding(8, spM).Radius(8).Gap(spS).AlignItems(gui.Center).
-			Background(t.Success.Alpha(0.1)).Children(func() {
-			gui.Icon(c, iconCheck()).FontSize(12).TextColor(t.Success).Label("完成")
-			kind := "非流式"
-			if r.Stream {
-				kind = "流式"
-			}
+		kind := "非流式"
+		if r.Stream {
+			kind = "流式"
+		}
+		gui.Row(c).FillWidth().Padding(8, spM).Radius(6).Gap(spS).
+			Background(washTone(t.Success)).Border(1, t.Success.Alpha(0.28)).
+			AlignItems(gui.Center).Children(func() {
+			gui.Icon(c, iconCheck()).FontSize(fsLabel).TextColor(t.Success).Label("完成")
 			gui.Text(c, kind+"结束 · finish_reason="+r.FinishReason+" · 无降级").
-				FontSize(fsBody).TextColor(t.Success)
+				FontSize(fsLabel).TextColor(t.Success).LineHeight(1.4)
 		})
 	}
 
 	// The design's promise about polling, said once where it is felt.
-	gui.Row(c).FillWidth().Padding(6, spM).Radius(8).
-		Background(t.Success.Alpha(0.08)).Children(func() {
-		gui.Text(c, "实时轮询会保留这一行的选中状态").FontSize(fsLabel).TextColor(t.Success)
+	gui.Row(c).FillWidth().Padding(6, spM).Radius(6).
+		Background(t.SurfaceHover).Children(func() {
+		gui.Text(c, "实时轮询会保留这一行的选中状态").FontSize(fsMicro).TextColor(t.TextMuted)
 	})
 }
 
@@ -320,21 +367,14 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 func (s *uiState) timelineRow(c *gui.Context, label string, value, total int64) {
 	t := c.Theme()
 	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-		gui.Text(c, label).FontSize(fsLabel).TextColor(t.TextMuted).Width(36)
+		gui.Text(c, label).FontSize(fsMicro).TextColor(t.TextMuted).Width(32)
 		track := float64(total)
 		if track <= 0 {
 			track = 1
 		}
-		w := float64(value) / track
-		if w < 0 {
-			w = 0
-		}
-		if w > 1 {
-			w = 1
-		}
 		meter(c, float64(value), track, 120)
-		gui.Text(c, fmtDuration(value)).FontSize(fsLabel).Font(monoFamily).
-			TextColor(t.TextMuted).Width(52)
+		gui.Text(c, fmtDuration(value)).FontSize(fsMicro).Font(monoFamily).
+			TextColor(t.TextMuted).Width(48)
 		gui.Spacer(c)
 	})
 }
@@ -343,7 +383,7 @@ func (s *uiState) timelineRow(c *gui.Context, label string, value, total int64) 
 func (s *uiState) usageCol(c *gui.Context, caption, value string) {
 	t := c.Theme()
 	gui.Column(c).Grow(1).Gap(1).Children(func() {
-		gui.Text(c, caption).FontSize(fsLabel).TextColor(t.TextMuted)
-		gui.Text(c, value).FontSize(fsBody).Font(monoFamily)
+		gui.Text(c, caption).FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
+		gui.Text(c, value).FontSize(fsBody).Font(monoFamily).TextColor(t.Text)
 	})
 }

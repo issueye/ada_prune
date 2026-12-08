@@ -16,7 +16,7 @@ import (
 // strokeIcon wraps a feather-style path set into a full SVG document.
 func strokeIcon(body string) []byte {
 	return []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"` +
-		` stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
+		` stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">` +
 		body + `</svg>`)
 }
 
@@ -186,4 +186,28 @@ var iconChevronUp = sync.OnceValue(func() *gui.SVG {
 // iconChevronDown moves a chain member one step later.
 var iconChevronDown = sync.OnceValue(func() *gui.SVG {
 	return gui.MustParseSVG(strokeIcon(`<polyline points="6 9 12 15 18 9"/>`))
+})
+
+// iconChat opens the test conversation: a speech bubble.
+var iconChat = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(
+		`<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7` +
+			`a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>`))
+})
+
+// iconSend submits the composer: an arrow up.
+var iconSend = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(
+		`<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>`))
+})
+
+// iconStop cancels the live test turn: a square.
+var iconStop = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(`<rect x="6" y="6" width="12" height="12" rx="2"/>`))
+})
+
+// iconUndo resends a turn: an arrow turning back.
+var iconUndo = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG(strokeIcon(
+		`<path d="M4 10h9a5 5 0 0 1 0 10H8"/><polyline points="8 6 4 10 8 14"/>`))
 })

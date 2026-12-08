@@ -87,13 +87,13 @@ func TestProviderFormCreatesProvider(t *testing.T) {
 		t.Errorf("headers = %v", provider.ExtraHeaders)
 	}
 
-	// A credential was created from the key field.
+	// A credential was created from the key field. Saving creates the provider
+	// and then its key in the same goroutine; wait for both, or the provider
+	// can appear one poll before its credential.
+	waitForCredentialCount(t, state, provider.ID, 1)
 	creds, err := state.app.Admin.ListCredentials(mustContext(t), provider.ID)
 	if err != nil {
 		t.Fatalf("list credentials: %v", err)
-	}
-	if len(creds) != 1 {
-		t.Fatalf("credentials = %d, want 1", len(creds))
 	}
 	if creds[0].SecretMask == "" || creds[0].SecretMask == "user_0123456789abcdef0123456789abcdef" {
 		t.Fatalf("the credential is not masked: %q", creds[0].SecretMask)
@@ -279,6 +279,26 @@ func waitForProvider(t *testing.T, state *uiState, name string) admin.ProviderVi
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("provider %q was never created", name)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitForCredentialCount polls until the provider has want credentials: the
+// save goroutine creates the provider first, then its key.
+func waitForCredentialCount(t *testing.T, state *uiState, providerID int64, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		creds, err := state.app.Admin.ListCredentials(mustContext(t), providerID)
+		if err != nil {
+			t.Fatalf("list credentials: %v", err)
+		}
+		if len(creds) == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("provider %d has %d credentials, want %d", providerID, len(creds), want)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

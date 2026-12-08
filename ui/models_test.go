@@ -26,7 +26,7 @@ func TestModelCardActions(t *testing.T) {
 	}
 	tt.Frame()
 
-	for _, text := range []string{"deepseek/deepseek-v4-flash", "gpt-5.6-luna", "OpenAI 主号", "OpenAI Chat", "可路由", "已启用"} {
+	for _, text := range []string{"deepseek/deepseek-v4-flash", "gpt-5.6-luna", "OpenAI 主号", "OpenAI Chat", "可路由"} {
 		if !tt.HasText(text) {
 			t.Fatalf("card content %q is missing; texts: %v", text, tt.Texts())
 		}
@@ -326,7 +326,11 @@ func TestModelCardCopiesPublicName(t *testing.T) {
 	if len(state.models) == 0 {
 		t.Fatal("no models seeded")
 	}
-	if err := tt.Click("复制"); err != nil {
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("open model actions: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("复制对外 ID"); err != nil {
 		t.Fatalf("click copy: %v", err)
 	}
 	tt.Frame()

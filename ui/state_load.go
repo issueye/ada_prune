@@ -109,6 +109,12 @@ func (s *uiState) fetch(page string) (fetched, error) {
 		if err != nil {
 			return f, err
 		}
+		// The recent table reads model display names, so the dashboard carries
+		// the same catalogue the models page uses.
+		models, err := s.app.Admin.ListModels(ctx, admin.ModelFilterInput{})
+		if err != nil {
+			return f, err
+		}
 		// The availability line counts the window's failed calls; two cheap
 		// totals beat pulling the rows themselves.
 		weekStart := time.Now().AddDate(0, 0, -7).UnixMilli()
@@ -121,7 +127,7 @@ func (s *uiState) fetch(page string) (fetched, error) {
 			return f, err
 		}
 		f.lists = &lists{
-			providers: rows, logs: logs, usageDaily: daily, endpoints: endpoints,
+			providers: rows, models: models, logs: logs, usageDaily: daily, endpoints: endpoints,
 			failed7d: bad4.Total + bad5.Total,
 		}
 
@@ -157,7 +163,12 @@ func (s *uiState) fetch(page string) (fetched, error) {
 			}
 			f.logPageFix = page
 		}
-		f.lists = &lists{logs: pageData}
+		// The model column shows the display name over the public id.
+		models, err := s.app.Admin.ListModels(ctx, admin.ModelFilterInput{})
+		if err != nil {
+			return f, err
+		}
+		f.lists = &lists{logs: pageData, models: models}
 
 	case "/usage":
 		group := store.UsageGroup(s.usageGroup)
@@ -222,6 +233,19 @@ func (s *uiState) fetch(page string) (fetched, error) {
 			return f, err
 		}
 		f.lists = &lists{routeModels: routes, models: models}
+
+	case "/chat":
+		// The picker is the whole page's input: every provider and its model
+		// catalogue, loaded together so choosing one never round-trips.
+		provs, err := s.app.Admin.ListProviders(ctx)
+		if err != nil {
+			return f, err
+		}
+		models, err := s.app.Admin.ListModels(ctx, admin.ModelFilterInput{})
+		if err != nil {
+			return f, err
+		}
+		f.lists = &lists{providers: provs, models: models}
 
 	case "/credentials":
 		rows, err := s.app.Admin.ListCredentials(ctx, 0)
@@ -302,6 +326,7 @@ func (s *uiState) apply(page string, f fetched) {
 		s.providers = f.lists.providers
 		// The dashboard's recent rows and compare windows ride the same
 		// fields the dedicated pages use; leaving the page resets them.
+		s.models = f.lists.models
 		s.logs = f.lists.logs
 		s.usageDaily = f.lists.usageDaily
 		s.failed7d = f.lists.failed7d
@@ -319,6 +344,7 @@ func (s *uiState) apply(page string, f fetched) {
 			selected = s.logs.Rows[s.logSel].ID
 		}
 		s.logs = f.lists.logs
+		s.models = f.lists.models
 		s.logSel = -1
 		if selected >= 0 {
 			for i, row := range s.logs.Rows {
@@ -348,6 +374,12 @@ func (s *uiState) apply(page string, f fetched) {
 		s.routeModels = f.lists.routeModels
 		s.models = f.lists.models
 		s.modelsAll = f.lists.models
+	case "/chat":
+		s.providers = f.lists.providers
+		s.models = f.lists.models
+		s.modelsAll = f.lists.models
+		s.chatSyncSelection()
+
 	case "/credentials":
 		s.credentials = f.lists.credentials
 		if s.credSel >= len(s.credentials) {

@@ -300,3 +300,15 @@ func numberText(v float64) string {
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
+
+// modelDisplayName resolves a public model id to the display name the operator
+// configured. The request log stores the public id a client sent; the table
+// reads better with the name chosen for it, and keeps the id underneath.
+func (s *uiState) modelDisplayName(public string) string {
+	for _, m := range s.models {
+		if m.PublicName == public && m.DisplayName != "" {
+			return m.DisplayName
+		}
+	}
+	return public
+}

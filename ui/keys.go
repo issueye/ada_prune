@@ -9,66 +9,65 @@ import (
 )
 
 // keysPage manages downstream keys: the one-time plaintext banner, the pool
-// table with its quota meters, and the接入 block a client copies.
+// table with its quota meters, the接入 block a client copies, and the
+// plaintext boundary restated beside it.
 func (s *uiState) keysPage(c *gui.Context) {
-	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		gui.Column(c).FillWidth().Padding(32, spL, spL, 32).Gap(spM).Children(func() {
-			s.errorLine(c)
+	s.pageScroll(c, func() {
+		s.errorLine(c)
 
-			// The one-time plaintext: a full-width banner, because a thin line
-			// inside a form reads as dismissible noise rather than the one
-			// chance to copy the secret.
-			if s.createdToken != "" {
-				s.oneTimeBanner(c)
-			}
+		// The one-time plaintext: a full-width banner, because a thin line
+		// inside a form reads as dismissible noise rather than the one chance
+		// to copy the secret.
+		if s.createdToken != "" {
+			s.oneTimeBanner(c)
+		}
 
-			rows := s.clientKeys
-			if len(rows) == 0 {
-				card(c, func() {
-					emptyStateAction(c, "还没有客户端密钥", "下游工具用 sk-prune-* 作为 Bearer token", func() {
-						if primaryIconButton(c, iconPlus(), "新建客户端密钥").Clicked() {
-							s.openKeyForm()
-						}
-					})
+		rows := s.clientKeys
+		if len(rows) == 0 {
+			surface(c, func() {
+				panelHeader(c, "客户端密钥", "下游工具使用的 sk-prune-* 密钥", nil)
+				panelBody(c, func() {
+					emptyPanel(c, iconKeys(), "还没有客户端密钥",
+						"下游工具用 sk-prune-* 作为 Bearer token", func() {
+							if primaryIconButton(c, iconPlus(), "新建客户端密钥").Clicked() {
+								s.openKeyForm()
+							}
+						})
 				})
-			} else {
-				s.keyTableCard(c, rows)
-			}
-
-			// The接入 block and the plaintext boundary sit side by side; a
-			// narrow window stacks them.
-			widePair := false
-			if w, _ := c.Size(); w >= 1000 {
-				widePair = true
-			}
-			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
-				gui.Column(c).Grow(1).Children(func() { s.keyDialInCard(c) })
-				if widePair {
-					gui.Column(c).Width(340).Children(func() { s.keyBoundaryCard(c) })
-				}
 			})
-			if !widePair {
-				gui.Row(c).FillWidth().Children(func() {
-					gui.Column(c).FillWidth().Children(func() { s.keyBoundaryCard(c) })
-				})
+		} else {
+			s.keyTableCard(c, rows)
+		}
+
+		// The接入 block and the plaintext boundary sit side by side; a
+		// narrow window stacks them.
+		widePair := false
+		if w, _ := c.Size(); w >= 1000 {
+			widePair = true
+		}
+		gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
+			gui.Column(c).Grow(1).Children(func() { s.keyDialInCard(c) })
+			if widePair {
+				gui.Column(c).Width(320).Children(func() { s.keyBoundaryCard(c) })
 			}
 		})
+		if !widePair {
+			gui.Row(c).FillWidth().Children(func() {
+				gui.Column(c).FillWidth().Children(func() { s.keyBoundaryCard(c) })
+			})
+		}
 	})
 }
 
-// keyTableCard is the key pool's table: header with its counts, the rows with
-// their quota meters, and the rotation note under the table.
+// keyTableCard is the key pool's table: its counts in the header, the rows with
+// their quota meters, and the rotation note in the footer.
 func (s *uiState) keyTableCard(c *gui.Context, rows []store.ClientKey) {
 	t := c.Theme()
 	enabled, expired, disabled := keyCounts(rows)
-	card(c, func() {
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "客户端密钥").FontSize(fsCard).Bold()
-			gui.Text(c, fmt.Sprintf("%d 个启用 · %d 过期 · %d 停用", enabled, expired, disabled)).
-				FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
-			gui.Spacer(c)
-		})
-		gui.Divider(c)
+	surface(c, func() {
+		panelHeader(c, "客户端密钥",
+			fmt.Sprintf("%d 个启用 · %d 过期 · %d 停用", enabled, expired, disabled),
+			func() { countBadge(c, fmt.Sprintf("%d", len(rows))) })
 
 		s.keyTable.Selected = &s.keySel
 		s.keyTable.Key = func(i int) any {
@@ -88,21 +87,21 @@ func (s *uiState) keyTableCard(c *gui.Context, rows []store.ClientKey) {
 			// 名称 shares the room the others leave, so the fixed 操作 column
 			// stays pinned to the card's right edge at any window width.
 			{Title: "名称"},
-			{Title: "前缀", Width: 150},
-			{Title: "状态", Width: 84},
-			{Title: "允许模型", Width: 90},
-			{Title: "额度（已用 / 上限）", Width: 190},
-			{Title: "最近使用", Width: 90},
-			{Title: "过期", Width: 90},
-			{Title: "操作", Width: 64, Fixed: true, Align: gui.Center},
+			{Title: "前缀", Width: 148},
+			{Title: "状态", Width: 80},
+			{Title: "允许模型", Width: 88},
+			{Title: "额度（已用 / 上限）", Width: 184},
+			{Title: "最近使用", Width: 88},
+			{Title: "过期", Width: 88},
+			{Title: "操作", Width: 62, Fixed: true, Align: gui.Center},
 		}
 		if compact {
 			cols = []gui.TableColumn{
 				{Title: "名称"},
-				{Title: "前缀", Width: 150},
-				{Title: "状态", Width: 84},
-				{Title: "额度（已用 / 上限）", Width: 190},
-				{Title: "操作", Width: 64, Fixed: true, Align: gui.Center},
+				{Title: "前缀", Width: 148},
+				{Title: "状态", Width: 80},
+				{Title: "额度（已用 / 上限）", Width: 184},
+				{Title: "操作", Width: 62, Fixed: true, Align: gui.Center},
 			}
 		}
 		gui.Table(c, &s.keyTable, cols, len(rows), func(row, col int) {
@@ -124,7 +123,8 @@ func (s *uiState) keyTableCard(c *gui.Context, rows []store.ClientKey) {
 					TextColor(secondary).SingleLine()
 			case 2:
 				if keyExpired(entry) {
-					pill(c, "已过期", t.Warning, t.Warning.Alpha(0.12))
+					fg, bg := pillTone(c, selected, t.Warning)
+					pill(c, "已过期", fg, bg)
 					return
 				}
 				statusPill(c, entry.Enabled, "启用", "停用", selected)
@@ -144,7 +144,7 @@ func (s *uiState) keyTableCard(c *gui.Context, rows []store.ClientKey) {
 					gui.Row(c).Gap(4).AlignItems(gui.Baseline).Children(func() {
 						gui.Text(c, fmtTokens(entry.QuotaUsed)).FontSize(fsBody).
 							Font(monoFamily).TextColor(primary)
-						gui.Text(c, "/ "+fmtTokens(entry.QuotaTokens)).FontSize(fsLabel).
+						gui.Text(c, "/ "+fmtTokens(entry.QuotaTokens)).FontSize(fsMicro).
 							Font(monoFamily).TextColor(secondary)
 					})
 					meter(c, float64(entry.QuotaUsed), float64(entry.QuotaTokens), 150)
@@ -154,7 +154,7 @@ func (s *uiState) keyTableCard(c *gui.Context, rows []store.ClientKey) {
 				if entry.LastUsedAt != nil {
 					last = relativeTime(*entry.LastUsedAt)
 				}
-				gui.Text(c, last).FontSize(fsBody).TextColor(secondary).SingleLine()
+				gui.Text(c, last).FontSize(fsMicro).TextColor(secondary).SingleLine()
 			case 6:
 				expiry := "永不过期"
 				if entry.ExpiresAt != nil {
@@ -164,16 +164,12 @@ func (s *uiState) keyTableCard(c *gui.Context, rows []store.ClientKey) {
 						expiry = relativeTime(*entry.ExpiresAt)
 					}
 				}
-				gui.Text(c, expiry).FontSize(fsBody).TextColor(secondary).SingleLine()
+				gui.Text(c, expiry).FontSize(fsMicro).TextColor(secondary).SingleLine()
 			case 7:
 				s.keyRowActions(c, row, entry)
 			}
 		})
-		gui.Divider(c)
-		gui.Row(c).FillWidth().AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "共 "+fmtInt(int64(len(rows)))+" 个密钥 · 轮换会立刻失效旧钥并返回新明文").
-				FontSize(fsLabel).TextColor(t.TextMuted)
-		})
+		panelFooter(c, "共 "+fmtInt(int64(len(rows)))+" 个密钥 · 轮换会立刻失效旧钥并返回新明文", nil)
 	})
 }
 
@@ -181,32 +177,34 @@ func (s *uiState) keyTableCard(c *gui.Context, rows []store.ClientKey) {
 // consequence, the token in a copyable chip, and the close that wipes it.
 func (s *uiState) oneTimeBanner(c *gui.Context) {
 	t := c.Theme()
-	gui.Column(c).FillWidth().Padding(spL).Radius(12).Gap(spS).
-		Background(t.Success.Alpha(0.10)).Border(1, t.Success.Alpha(0.35)).Children(func() {
+	gui.Column(c).FillWidth().Padding(spM, spL).Radius(cardRadius).Gap(spS).
+		Background(washTone(t.Success)).Border(1, t.Success.Alpha(0.35)).Children(func() {
 		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Icon(c, iconWarning()).FontSize(14).TextColor(t.Success).Label("一次性明文")
-			gui.Text(c, "新密钥已创建 · 仅显示这一次").FontSize(fsBody).Bold()
+			gui.Icon(c, iconWarning()).FontSize(fsBody).TextColor(t.Success).Label("一次性明文")
+			gui.Text(c, "新密钥已创建 · 仅显示这一次").FontSize(fsBody).Bold().
+				TextColor(t.Success).SingleLine()
 			gui.Spacer(c)
-			chip := gui.Row(c).Height(26).Padding(0, 8).Radius(6).Gap(spS).
+			chip := gui.Row(c).Height(26).Padding(0, 8).Radius(5).Gap(spS).
 				Background(t.Surface).Border(1, t.Border).AlignItems(gui.Center).
 				Cursor(gui.CursorPointer)
 			chip.Children(func() {
-				gui.Text(c, s.createdToken).FontSize(fsBody).Font(monoFamily).SingleLine()
+				gui.Text(c, s.createdToken).FontSize(fsLabel).Font(monoFamily).SingleLine()
 			})
 			chip.Tooltip(s.createdToken)
-			if chip.Clicked() || iconButton(c, iconCopy(), "复制").Clicked() {
+			if chip.Clicked() || iconButton(c, iconCopy(), "复制").FontSize(fsMicro).
+				Padding(1, 8).Clicked() {
 				c.WriteClipboard(s.createdToken)
 				s.flash("已复制到剪贴板", false)
 			}
 			// The banner answers only to its owner: closing it (or leaving the
 			// page) clears it from state. The plaintext itself stays retrievable
 			// through the row actions.
-			if gui.Button(c, "关闭").FontSize(fsBody).Padding(2, 8).Clicked() {
+			if gui.Button(c, "关闭").FontSize(fsMicro).Padding(1, 8).Clicked() {
 				s.createdToken = ""
 			}
 		})
 		gui.Text(c, "关闭后无法再次查看明文，只能轮换；离开本页也会自动清空。").
-			FontSize(fsLabel).TextColor(t.TextMuted)
+			FontSize(fsMicro).TextColor(textSecondary(t))
 	})
 }
 
@@ -214,30 +212,40 @@ func (s *uiState) oneTimeBanner(c *gui.Context) {
 // lines an OpenAI-compatible tool needs.
 func (s *uiState) keyDialInCard(c *gui.Context) {
 	t := c.Theme()
-	panel(c, "下游接入 · 把工具的基础地址指向这里，无需改协议", func() {
-		gui.Row(c).FillWidth().Height(28).Padding(0, spM).Radius(6).
-			Background(t.Background).Border(1, t.Border).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, s.endpoint()+"/v1").FontSize(fsBody).Font(monoFamily).Grow(1).SingleLine()
-			if iconButton(c, iconCopy(), "复制地址").FontSize(10).Padding(1, 6).Clicked() {
-				c.WriteClipboard(s.endpoint() + "/v1")
-				s.flash("已复制到剪贴板", false)
-			}
+	surface(c, func() {
+		panelHeader(c, "下游接入", "把工具的基础地址指向这里，无需改协议", nil)
+		panelBody(c, func() {
+			gui.Row(c).FillWidth().Height(28).Padding(0, spM).Radius(5).
+				Background(t.SurfaceHover).Border(1, t.Border).
+				AlignItems(gui.Center).Children(func() {
+				gui.Text(c, s.endpoint()+"/v1").FontSize(fsLabel).Font(monoFamily).
+					Grow(1).SingleLine()
+				if iconButton(c, iconCopy(), "复制地址").FontSize(fsMicro).Padding(1, 6).Clicked() {
+					c.WriteClipboard(s.endpoint() + "/v1")
+					s.flash("已复制到剪贴板", false)
+				}
+			})
+			gui.Column(c).FillWidth().Padding(spM).Radius(6).Background(t.SurfaceHover).
+				Gap(2).Children(func() {
+				gui.Text(c, "OPENAI_BASE_URL="+s.endpoint()+"/v1").FontSize(fsMicro).
+					Font(monoFamily).SingleLine()
+				gui.Text(c, "OPENAI_API_KEY="+s.keyEnvToken()).FontSize(fsMicro).
+					Font(monoFamily).SingleLine()
+				gui.Text(c, "OPENAI_MODEL="+s.keyDefaultModel()).FontSize(fsMicro).
+					Font(monoFamily).SingleLine()
+			})
+			gui.Text(c, "API_KEY 显示前缀掩码；创建密钥后把明文粘贴到工具里，界面不留存。").
+				FontSize(fsMicro).TextColor(t.TextMuted).LineHeight(1.45)
 		})
-		gui.Column(c).FillWidth().Padding(spM).Radius(8).Background(t.Background).Gap(2).Children(func() {
-			gui.Text(c, "OPENAI_BASE_URL="+s.endpoint()+"/v1").FontSize(fsBody).Font(monoFamily)
-			gui.Text(c, "OPENAI_API_KEY="+s.keyEnvToken()).FontSize(fsBody).Font(monoFamily)
-			gui.Text(c, "OPENAI_MODEL="+s.keyDefaultModel()).FontSize(fsBody).Font(monoFamily)
-		})
-		gui.Text(c, "API_KEY 显示前缀掩码；创建密钥后把明文粘贴到工具里，界面不留存。").
-			FontSize(fsLabel).TextColor(t.TextMuted)
 	})
 }
 
 // keyBoundaryCard restates the plaintext rules the design pins on the page.
 func (s *uiState) keyBoundaryCard(c *gui.Context) {
 	t := c.Theme()
-	panel(c, "一次性的边界", func() {
-		gui.Column(c).Gap(spS).Children(func() {
+	surface(c, func() {
+		panelHeader(c, "一次性的边界", "", nil)
+		panelBody(c, func() {
 			s.boundaryRow(c, iconCheck(), t.Success, "明文只出现一次：创建与轮换后立刻复制，界面不留存。")
 			s.boundaryRow(c, iconWarning(), t.Warning, "轮换即失效旧钥：先改下游配置，再轮换，避免中断。")
 			s.boundaryRow(c, iconClose(), t.Danger, "离开页面自动清空：关闭提示条或跳页后不再可取回。")
@@ -247,10 +255,10 @@ func (s *uiState) keyBoundaryCard(c *gui.Context) {
 
 // boundaryRow is one line of the boundary card.
 func (s *uiState) boundaryRow(c *gui.Context, svg *gui.SVG, tone gui.Color, text string) {
-	t := c.Theme()
-	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-		gui.Icon(c, svg).FontSize(12).TextColor(tone).Label(text)
-		gui.Text(c, text).FontSize(fsBody).TextColor(t.TextMuted)
+	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Start).Children(func() {
+		gui.Icon(c, svg).FontSize(fsLabel).TextColor(tone).Label(text)
+		gui.Text(c, text).FontSize(fsMicro).TextColor(c.Theme().TextMuted).
+			LineHeight(1.45).Grow(1)
 	})
 }
 
@@ -281,23 +289,21 @@ func (s *uiState) keyDefaultModel() string {
 // keyDialog is the create-key modal: a name and an optional token quota.
 func (s *uiState) keyDialog(c *gui.Context) {
 	t := c.Theme()
-	gui.Column(c).Width(420).Padding(spL).Gap(spM).Children(func() {
-		gui.Text(c, "新建客户端密钥").FontSize(fsSection).Bold()
-		gui.Column(c).Gap(4).Children(func() {
-			gui.Text(c, "名称").FontSize(fsBody)
-			gui.TextInput(c, &s.keyFormName).FillWidth().Placeholder("例如 codex-local、ci-runner")
-		})
-		gui.Column(c).Gap(4).Children(func() {
-			gui.Row(c).Gap(spXS).AlignItems(gui.Center).Children(func() {
-				gui.Text(c, "额度（token）").FontSize(fsBody)
-				hintIcon(c, "额度", "该密钥可消耗的 token 上限；留空表示不限")
-			})
-			gui.TextInput(c, &s.keyFormQuota).FillWidth().Font(monoFamily).Placeholder("留空表示不限")
-		})
+	gui.Column(c).Width(420).Gap(spM).Children(func() {
+		dialogHeader(c, "新建客户端密钥",
+			"下游工具用 sk-prune-* 作为 Bearer token；明文只在创建后显示一次。")
+
+		fieldLabel(c, "名称", "给这台下游工具起个名字，便于在日志里区分")
+		gui.TextInput(c, &s.keyFormName).FillWidth().Placeholder("例如 codex-local、ci-runner")
+
+		fieldLabel(c, "额度（token）", "该密钥可消耗的 token 上限；留空表示不限")
+		gui.TextInput(c, &s.keyFormQuota).FillWidth().Font(monoFamily).
+			Placeholder("留空表示不限")
+
 		if s.keyFormError != "" {
-			gui.Text(c, s.keyFormError).FontSize(fsBody).TextColor(t.Danger)
+			noticeLine(c, t.Danger, s.keyFormError)
 		}
-		gui.Row(c).Gap(spS).Justify(gui.End).Children(func() {
+		dialogFooter(c, func() {
 			if gui.Button(c, "取消").Clicked() {
 				s.keyFormOpen = false
 			}

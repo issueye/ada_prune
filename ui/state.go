@@ -52,9 +52,11 @@ type uiState struct {
 	credSel     int
 	keySel      int
 	logSel      int
+	recentSel   int
 
 	// Table state (scroll, column widths, chosen row).
 	logTable      gui.ListState
+	recentTable   gui.ListState
 	usageTable    gui.ListState
 	providerTable gui.ListState
 	credTable     gui.ListState
@@ -180,6 +182,27 @@ type uiState struct {
 	routeFormError    string
 	routeFormSaving   bool
 
+	// Chat test page: the picked provider/model, the turns, and the one live
+	// call. chatSend is a function so the view test can script a turn without a
+	// network; newUIState wires it to app.TestChat.
+	chatProviderID int64
+	chatModel      string
+	chatQuery      string
+	chatDraft      string
+	chatMessages   []chatMessage
+	chatSending    bool
+	chatStreamOn   bool
+	// chatTemperature and chatMaxTokens are the two sampling chips above the
+	// composer. Zero max tokens means "let the model decide", so the field is
+	// left out of the request entirely.
+	chatTemperature float64
+	chatMaxTokens   int
+	chatCollapsed   map[int64]bool
+	chatCancel      func()
+	chatSeq         int64
+	chatList        gui.ListState
+	chatSend        chatSender
+
 	// Model discovery dialog: pick a provider, list its upstream catalogue,
 	// choose what to import.
 	discoverOpen       bool
@@ -229,19 +252,23 @@ var logPageSizeOptions = []string{"20", "50", "100", "200"}
 
 func newUIState(a *app.App) *uiState {
 	s := &uiState{
-		app:         a,
-		page:        "/",
-		logEndpoint: "全部",
-		logStatus:   "全部",
-		logPage:     1,
-		logPageSize: 20,
-		liveTail:    true,
-		usageGroup:  "day",
-		usageRange:  "30d",
-		providerSel: -1,
-		credSel:     -1,
-		keySel:      -1,
-		logSel:      -1,
+		app:             a,
+		page:            "/",
+		logEndpoint:     "全部",
+		logStatus:       "全部",
+		logPage:         1,
+		logPageSize:     20,
+		liveTail:        true,
+		usageGroup:      "day",
+		usageRange:      "30d",
+		providerSel:     -1,
+		credSel:         -1,
+		keySel:          -1,
+		logSel:          -1,
+		recentSel:       -1,
+		chatStreamOn:    true,
+		chatTemperature: 0.7,
+		chatSend:        a.TestChat,
 	}
 	// The collapsed sidebar survives restarts; a missing or unreadable
 	// setting just means the default (expanded).
@@ -297,6 +324,7 @@ var pageTitles = map[string]pageTitle{
 	"/providers":    {"网关 · 上游", "供应商", "上游服务、探活与适配器配置"},
 	"/models":       {"网关 · 模型目录", "模型", "对外模型、上游映射与可路由性"},
 	"/route-models": {"网关 · 路由模型", "路由模型", "把多家供应商的模型聚合成一个对外 ID"},
+	"/chat":         {"网关 · 对话测试", "对话测试", "选供应商与模型，直接和上游走一轮"},
 	"/credentials":  {"网关 · 上游凭据", "凭据", "上游密钥池与额度状态"},
 	"/keys":         {"网关 · 访问", "客户端密钥", "下游工具使用的 sk-prune-* 密钥"},
 	"/endpoints":    {"系统 · 端点", "端点", "数据面入口"},
@@ -328,6 +356,7 @@ var navGroups = []struct {
 		{"/route-models", "路由模型", iconRoutes},
 		{"/credentials", "凭据", iconCredentials},
 		{"/keys", "客户端密钥", iconKeys},
+		{"/chat", "对话测试", iconChat},
 	}},
 	{"系统", []navItem{
 		{"/endpoints", "端点", iconEndpoints},

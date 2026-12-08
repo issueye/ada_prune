@@ -2,107 +2,136 @@ package ui
 
 import (
 	"fmt"
+
 	gui "github.com/egoist/mygo/ui"
+	"github.com/learningdog1/ada_prune/internal/admin"
 	"github.com/learningdog1/ada_prune/internal/store"
 )
 
-// credentialsPage lists upstream keys.
+// credentialsPage lists upstream keys: one surface, one row per credential,
+// and the selected one's identity under the list.
 func (s *uiState) credentialsPage(c *gui.Context) {
 	t := c.Theme()
-	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		gui.Column(c).FillWidth().Padding(32, spL, spL, 32).Gap(spM).Children(func() {
-			s.errorLine(c)
+	s.pageScroll(c, func() {
+		s.errorLine(c)
 
-			rows := s.credentials
-			if len(rows) == 0 {
-				card(c, func() {
-					emptyStateAction(c, "还没有凭据", "在供应商页添加上游密钥，或从 CLI 登录导入", func() {
-						if iconButton(c, iconProviders(), "前往供应商页").Clicked() {
-							s.navigate("/providers")
-						}
-					})
-				})
-				return
-			}
-
-			s.credTable.Selected = &s.credSel
-			s.credTable.Key = func(i int) any {
-				if i >= 0 && i < len(rows) {
-					return rows[i].ID
-				}
-				return i
-			}
-			compact := false
-			if w, _ := c.Size(); w < 1256 {
-				// The full seven-column set needs ~944 DIPs of table; below
-				// this width it would clip the fixed action column, so the
-				// mask and the pin flag move out (both live in the detail
-				// panel below).
-				compact = true
-			}
-			card(c, func() {
-				cols := []gui.TableColumn{
-					{Title: "名称", Width: 200},
-					{Title: "供应商", Width: 190},
-					{Title: "密钥", Width: 210},
-					{Title: "状态", Width: 120},
-					{Title: "固定", Width: 80},
-					{Title: "最近使用"},
-					{Title: "操作", Width: 84, Fixed: true, Align: gui.Center},
-				}
-				if compact {
-					cols = []gui.TableColumn{
-						{Title: "名称"},
-						{Title: "供应商", Width: 150},
-						{Title: "状态", Width: 110},
-						{Title: "最近使用"},
-						{Title: "操作", Width: 84, Fixed: true, Align: gui.Center},
-					}
-				}
-				gui.Table(c, &s.credTable, cols, len(rows), func(row, col int) {
-					if row < 0 || row >= len(rows) {
-						return
-					}
-					entry := rows[row]
-					selected := row == s.credSel
-					primary, secondary := rowColors(c, selected)
-					data := col
-					if compact {
-						data = []int{0, 1, 3, 5, 6}[col]
-					}
-					switch data {
-					case 0:
-						gui.Text(c, entry.Name).FontSize(fsBody).TextColor(primary).SingleLine()
-					case 1:
-						gui.Text(c, entry.ProviderName).FontSize(fsBody).TextColor(secondary).SingleLine()
-					case 2:
-						gui.Text(c, entry.SecretMask).FontSize(fsBody).Font(monoFamily).
-							TextColor(secondary).SingleLine()
-					case 3:
-						credentialPill(c, entry, selected)
-					case 4:
-						if entry.Pinned {
-							fg, bg := pillTone(c, selected, t.Accent)
-							pill(c, "已固定", fg, bg)
-						} else {
-							gui.Text(c, "-").FontSize(fsBody).TextColor(secondary)
-						}
-					case 5:
-						last := "-"
-						if entry.LastUsedAt != nil {
-							last = relativeTime(*entry.LastUsedAt)
-						}
-						gui.Text(c, last).FontSize(fsBody).TextColor(secondary)
-					case 6:
-						s.credentialRowActions(c, row, entry)
-					}
+		rows := s.credentials
+		if len(rows) == 0 {
+			surface(c, func() {
+				panelHeader(c, "凭据", "上游密钥池与额度状态", nil)
+				panelBody(c, func() {
+					emptyPanel(c, iconCredentials(), "还没有凭据",
+						"在供应商页添加上游密钥，或从 CLI 登录导入", func() {
+							if iconButton(c, iconProviders(), "前往供应商页").Clicked() {
+								s.navigate("/providers")
+							}
+						})
 				})
 			})
+			return
+		}
 
-			if s.credSel >= 0 && s.credSel < len(rows) {
-				s.credentialDetail(c, rows[s.credSel])
+		active, exhausted, pinned := 0, 0, 0
+		for _, c0 := range rows {
+			if !c0.Enabled || c0.Status == store.CredentialDisabled {
+				continue
 			}
+			if c0.Status == store.CredentialExhausted {
+				exhausted++
+				continue
+			}
+			active++
+			if c0.Pinned {
+				pinned++
+			}
+		}
+		kpiStrip(c, []kpiCell{
+			{Label: "凭据", Value: fmtInt(int64(len(rows))), Hint: "全部上游密钥"},
+			{Label: "可用", Value: fmtInt(int64(active)), Hint: "参与轮换"},
+			{Label: "额度耗尽", Value: fmtInt(int64(exhausted)), Hint: "等待重置"},
+			{Label: "已固定", Value: fmtInt(int64(pinned)), Hint: "路由首选项"},
 		})
+
+		s.credTable.Selected = &s.credSel
+		s.credTable.Key = func(i int) any {
+			if i >= 0 && i < len(rows) {
+				return rows[i].ID
+			}
+			return i
+		}
+		compact := false
+		if w, _ := c.Size(); w < 1256 {
+			// The full seven-column set needs ~944 DIPs of table; below
+			// this width it would clip the fixed action column, so the
+			// mask and the pin flag move out (both live in the detail
+			// panel below).
+			compact = true
+		}
+		surface(c, func() {
+			panelHeader(c, "凭据", "按供应商分组的密钥池", func() {
+				countBadge(c, fmt.Sprintf("%d", len(rows)))
+			})
+			cols := []gui.TableColumn{
+				{Title: "名称", Width: 196},
+				{Title: "供应商", Width: 184},
+				{Title: "密钥", Width: 204},
+				{Title: "状态", Width: 116},
+				{Title: "固定", Width: 76},
+				{Title: "最近使用"},
+				{Title: "操作", Width: 80, Fixed: true, Align: gui.Center},
+			}
+			if compact {
+				cols = []gui.TableColumn{
+					{Title: "名称"},
+					{Title: "供应商", Width: 148},
+					{Title: "状态", Width: 108},
+					{Title: "最近使用"},
+					{Title: "操作", Width: 80, Fixed: true, Align: gui.Center},
+				}
+			}
+			gui.Table(c, &s.credTable, cols, len(rows), func(row, col int) {
+				if row < 0 || row >= len(rows) {
+					return
+				}
+				entry := rows[row]
+				selected := row == s.credSel
+				primary, secondary := rowColors(c, selected)
+				data := col
+				if compact {
+					data = []int{0, 1, 3, 5, 6}[col]
+				}
+				switch data {
+				case 0:
+					gui.Text(c, entry.Name).FontSize(fsBody).TextColor(primary).SingleLine()
+				case 1:
+					gui.Text(c, entry.ProviderName).FontSize(fsBody).TextColor(secondary).SingleLine()
+				case 2:
+					gui.Text(c, entry.SecretMask).FontSize(fsBody).Font(monoFamily).
+						TextColor(secondary).SingleLine()
+				case 3:
+					credentialPill(c, entry, selected)
+				case 4:
+					if entry.Pinned {
+						fg, bg := pillTone(c, selected, accentInk(t))
+						pill(c, "已固定", fg, bg)
+					} else {
+						gui.Text(c, "—").FontSize(fsBody).TextColor(secondary)
+					}
+				case 5:
+					last := "—"
+					if entry.LastUsedAt != nil {
+						last = relativeTime(*entry.LastUsedAt)
+					}
+					gui.Text(c, last).FontSize(fsMicro).TextColor(secondary).SingleLine()
+				case 6:
+					s.credentialRowActions(c, row, entry)
+				}
+			})
+		})
+
+		if s.credSel >= 0 && s.credSel < len(rows) {
+			s.credentialDetail(c, rows[s.credSel])
+		}
 	})
 }
 
@@ -126,10 +155,14 @@ func (s *uiState) credentialRowActions(c *gui.Context, index int, entry store.Cr
 	})
 }
 
+// credentialDetail is the selected credential's identity: what it belongs to,
+// its mask, and the flags that decide whether it routes.
 func (s *uiState) credentialDetail(c *gui.Context, entry store.Credential) {
-	panel(c, "凭据 · "+entry.Name, func() {
-		gui.Row(c).Children(func() { credentialPill(c, entry, false) })
-		gui.Column(c).Gap(spXS).Children(func() {
+	surface(c, func() {
+		panelHeader(c, "凭据 · "+entry.Name, "", func() {
+			credentialPill(c, entry, false)
+		})
+		panelBody(c, func() {
 			s.infoRow(c, "供应商", entry.ProviderName)
 			s.infoRow(c, "密钥", entry.SecretMask+"（明文只存在服务端）")
 			if entry.Priority != 0 {
@@ -163,4 +196,28 @@ func credentialPill(c *gui.Context, entry store.Credential, selected bool) {
 	}
 	fg, bg := pillTone(c, selected, tone)
 	pill(c, text, fg, bg)
+}
+
+// credentialCounts summarizes the pool for a caption.
+func credentialCounts(rows []store.Credential) (active, exhausted int) {
+	for _, c := range rows {
+		if !c.Enabled {
+			continue
+		}
+		if c.Status == store.CredentialExhausted {
+			exhausted++
+			continue
+		}
+		active++
+	}
+	return active, exhausted
+}
+
+// providerListNames lists every provider's name, for a select.
+func providerListNames(providers []admin.ProviderView) []string {
+	out := make([]string, 0, len(providers))
+	for _, p := range providers {
+		out = append(out, p.Name)
+	}
+	return out
 }

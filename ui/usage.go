@@ -2,9 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"time"
+
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/store"
-	"time"
 )
 
 // usageRangeOptions are the time windows the range select offers, display
@@ -21,59 +22,60 @@ var usageGroupOptions = []struct {
 	{"按天", "day"}, {"按模型", "model"}, {"按供应商", "provider"}, {"按密钥", "clientKey"},
 }
 
-// usagePage aggregates consumption. It leads with the token instrument strip,
+// usagePage aggregates consumption. It leads with the token instrument band,
 // then the daily trend, then the detail table whose grouping the user picks —
-// the same chips / band / chart-card language the rest of the v0.3 console
-// speaks.
+// the same band / surface / table language the rest of the console speaks.
 func (s *uiState) usagePage(c *gui.Context) {
 	t := c.Theme()
-	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		gui.Column(c).FillWidth().Padding(32, spL, spL, 32).Gap(spM).Children(func() {
-			s.errorLine(c)
+	s.pageScroll(c, func() {
+		s.errorLine(c)
 
-			// The filter row: dimension facets on the left, the window select
-			// on the right — both re-fetch, since the window bounds summary,
-			// trend and table alike.
-			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-				for _, g := range usageGroupOptions {
-					if facetChip(c, g.Label, s.usageGroup == g.Value) {
-						s.usageGroup = g.Value
-						s.reload()
-					}
-				}
-				gui.Spacer(c)
-				gui.Text(c, "区间").FontSize(fsBody).TextColor(t.TextMuted)
-				selected := usageRangeLabel(s.usageRange)
-				if gui.Select(c, &selected, usageRangeOptions).Width(120).Changed() {
-					for i, label := range usageRangeOptions {
-						if label == selected {
-							s.usageRange = usageRangeValues[i]
-						}
-					}
+		// The filter row: dimension facets on the left, the window select
+		// on the right — both re-fetch, since the window bounds summary,
+		// trend and table alike.
+		gui.Row(c).FillWidth().Gap(2).AlignItems(gui.Center).Children(func() {
+			for _, g := range usageGroupOptions {
+				if facetChip(c, g.Label, s.usageGroup == g.Value) {
+					s.usageGroup = g.Value
 					s.reload()
 				}
-			})
-
-			// The instrument strip: six readings, hairline separators, mono
-			// numerals — one surface instead of six equal cards.
-			s.usageKpiBand(c)
-
-			s.usageTrendCard(c)
-
-			rows := s.usage.Rows
-			if len(rows) == 0 {
-				card(c, func() {
-					emptyState(c, "这个区间没有用量", "换一个区间或分组维度，或先发起调用")
-				})
-				return
 			}
-
-			s.usageTableCard(c, rows)
+			gui.Spacer(c)
+			gui.Text(c, "区间").FontSize(fsLabel).TextColor(t.TextMuted)
+			selected := usageRangeLabel(s.usageRange)
+			if gui.Select(c, &selected, usageRangeOptions).Width(112).Changed() {
+				for i, label := range usageRangeOptions {
+					if label == selected {
+						s.usageRange = usageRangeValues[i]
+					}
+				}
+				s.reload()
+			}
 		})
+
+		// The instrument band: six readings, hairline separators, tabular
+		// numerals — one surface instead of six equal cards.
+		s.usageKpiBand(c)
+
+		s.usageTrendCard(c)
+
+		rows := s.usage.Rows
+		if len(rows) == 0 {
+			surface(c, func() {
+				panelHeader(c, "用量明细", "", nil)
+				panelBody(c, func() {
+					emptyPanel(c, iconUsage(), "这个区间没有用量",
+						"换一个区间或分组维度，或先发起调用", nil)
+				})
+			})
+			return
+		}
+
+		s.usageTableCard(c, rows)
 	})
 }
 
-// usageKpiBand is the page's instrument strip: what the gateway metered in the
+// usageKpiBand is the page's instrument band: what the gateway metered in the
 // selected window, with each reading's口径 as its hint.
 func (s *uiState) usageKpiBand(c *gui.Context) {
 	summary := s.usage.Summary
@@ -101,22 +103,19 @@ func (s *uiState) usageKpiBand(c *gui.Context) {
 	})
 }
 
-// usageTrendCard is the daily token trend: the chart card's header (title,
-// caption, legend), the stacked bars with hour-style date ticks, and the
-// one-line footer.
+// usageTrendCard is the daily token trend: the surface's header (title,
+// caption, legend), the stacked bars with date ticks, and the one-line footer.
 func (s *uiState) usageTrendCard(c *gui.Context) {
 	t := c.Theme()
-	card(c, func() {
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "Token 趋势").FontSize(fsCard).Bold()
-			gui.Text(c, usageRangeLabel(s.usageRange)+" · 每日输入与输出堆叠").
-				FontSize(fsLabel).TextColor(t.TextMuted)
-			gui.Spacer(c)
-			legendDot(c, t.Accent, "输入")
-			legendDot(c, t.Warning, "输出")
+	surface(c, func() {
+		panelHeader(c, "Token 趋势", usageRangeLabel(s.usageRange)+" · 每日输入与输出堆叠",
+			func() {
+				legendDot(c, t.Accent, "输入")
+				legendDot(c, t.Warning, "输出")
+			})
+		panelBody(c, func() {
+			s.tokenChart(c)
 		})
-		gui.Divider(c)
-		s.tokenChart(c)
 	})
 }
 
@@ -170,7 +169,7 @@ func (s *uiState) tokenChart(c *gui.Context) {
 		return
 	}
 
-	gui.Row(c).FillWidth().Height(108).Gap(3).AlignItems(gui.Stretch).Children(func() {
+	gui.Row(c).FillWidth().Height(104).Gap(3).AlignItems(gui.Stretch).Children(func() {
 		for _, day := range days {
 			day := day
 			r := byDay[day]
@@ -182,7 +181,10 @@ func (s *uiState) tokenChart(c *gui.Context) {
 					gui.Box(c).FillWidth().Height(3).Radius(2).Background(t.Border)
 					return
 				}
-				height := float32(v) / float32(peak) * 100
+				height := float32(v) / float32(peak) * 96
+				if height < 4 {
+					height = 4
+				}
 				inputHeight := height * float32(input) / float32(v)
 				outputHeight := height - inputHeight
 				// Both series keep a visible sliver even when one of them is tiny.
@@ -193,13 +195,16 @@ func (s *uiState) tokenChart(c *gui.Context) {
 					outputHeight = 2
 				}
 				if output > 0 {
-					gui.Box(c).FillWidth().Height(outputHeight).Radius(2).Background(t.Warning.Alpha(0.7))
+					gui.Box(c).FillWidth().Height(outputHeight).Radius(2).
+						Background(t.Warning.Alpha(0.75))
 				}
 				if input > 0 {
-					gui.Box(c).FillWidth().Height(inputHeight).Radius(2).Background(t.Accent.Alpha(0.7))
+					gui.Box(c).FillWidth().Height(inputHeight).Radius(2).
+						Background(t.Accent)
 				}
 			})
-			col.Tooltip(fmt.Sprintf("%s · 输入 %s · 输出 %s", day, fmtTokens(input), fmtTokens(output)))
+			col.Tooltip(fmt.Sprintf("%s · 输入 %s · 输出 %s", day,
+				fmtTokens(input), fmtTokens(output)))
 		}
 	})
 
@@ -212,7 +217,7 @@ func (s *uiState) tokenChart(c *gui.Context) {
 		for i, day := range days {
 			gui.Column(c).Grow(1).Children(func() {
 				if i%step == 0 {
-					gui.Text(c, day[5:]).FontSize(fsLabel).Font(monoFamily).
+					gui.Text(c, day[5:]).FontSize(fsMicro).Font(monoFamily).
 						TextColor(t.TextMuted)
 				}
 			})
@@ -220,18 +225,18 @@ func (s *uiState) tokenChart(c *gui.Context) {
 	})
 
 	gui.Row(c).FillWidth().Gap(spL).AlignItems(gui.Center).Children(func() {
-		gui.Text(c, "合计 "+fmtInt(total)+" token").FontSize(fsBody).Font(monoFamily).
-			TextColor(t.TextMuted)
-		gui.Text(c, "峰值 "+fmtInt(peak)+"（"+peakDay+"）").FontSize(fsBody).Font(monoFamily).
-			TextColor(t.TextMuted)
+		gui.Text(c, "合计 "+fmtInt(total)+" token").FontSize(fsLabel).Font(monoFamily).
+			TextColor(textSecondary(t))
+		gui.Text(c, "峰值 "+fmtInt(peak)+"（"+peakDay+"）").FontSize(fsLabel).
+			Font(monoFamily).TextColor(textSecondary(t))
 		gui.Spacer(c)
-		gui.Text(c, days[0]+" → "+days[len(days)-1]).FontSize(fsBody).Font(monoFamily).
-			TextColor(t.TextMuted)
+		gui.Text(c, days[0]+" → "+days[len(days)-1]).FontSize(fsLabel).
+			Font(monoFamily).TextColor(t.TextMuted)
 	})
 }
 
-// usageTableCard is the detail table: the group's title, the rows in mono
-// numerals, and the window's totals in the card's footer strip.
+// usageTableCard is the detail table: the group's title, the rows in tabular
+// numerals, and the window's totals in the surface's footer strip.
 func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 	t := c.Theme()
 	title := map[string]string{
@@ -241,21 +246,17 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 		"day": "日期", "model": "模型", "provider": "供应商", "clientKey": "密钥",
 	}[s.usageGroup]
 	summary := s.usage.Summary
-	card(c, func() {
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, title).FontSize(fsCard).Bold()
-			gui.Text(c, fmt.Sprintf("%d 行", len(rows))).FontSize(fsLabel).
-				Font(monoFamily).TextColor(t.TextMuted)
-			gui.Spacer(c)
+	surface(c, func() {
+		panelHeader(c, title, "", func() {
+			countBadge(c, fmt.Sprintf("%d 行", len(rows)))
 		})
-		gui.Divider(c)
 		gui.Table(c, &s.usageTable, []gui.TableColumn{
-			{Title: label, Width: 260},
-			{Title: "请求", Width: 80, Align: gui.End},
-			{Title: "输入", Width: 100, Align: gui.End},
-			{Title: "输出", Width: 100, Align: gui.End},
-			{Title: "缓存", Width: 100, Align: gui.End},
-			{Title: "合计", Width: 100, Align: gui.End},
+			{Title: label, Width: 240},
+			{Title: "请求", Width: 72, Align: gui.End},
+			{Title: "输入", Width: 88, Align: gui.End},
+			{Title: "输出", Width: 88, Align: gui.End},
+			{Title: "缓存", Width: 88, Align: gui.End},
+			{Title: "合计", Width: 88, Align: gui.End},
 			{Title: "费用", Align: gui.End},
 		}, len(rows), func(row, col int) {
 			if row < 0 || row >= len(rows) {
@@ -284,16 +285,24 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 					TextColor(t.TextMuted)
 			}
 		})
-		gui.Divider(c)
+		// The totals strip closes the surface under its own hairline, with
+		// the same column widths and the same alignments as the table above.
 		total := summary.InputTokens + summary.OutputTokens
-		gui.Row(c).FillWidth().Gap(spM).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "合计").FontSize(fsBody).Bold().Width(260 - spM)
-			gui.Text(c, fmtInt(summary.Requests)).FontSize(fsBody).Font(monoFamily).Width(80)
-			gui.Text(c, fmtTokens(summary.InputTokens)).FontSize(fsBody).Font(monoFamily).Width(100)
-			gui.Text(c, fmtTokens(summary.OutputTokens)).FontSize(fsBody).Font(monoFamily).Width(100)
-			gui.Text(c, fmtTokens(summary.CachedTokens)).FontSize(fsBody).Font(monoFamily).Width(100)
-			gui.Text(c, fmtTokens(total)).FontSize(fsBody).Font(monoFamily).Width(100)
-			gui.Text(c, "$"+fmtMoney(summary.Cost)).FontSize(fsBody).Font(monoFamily)
+		num := func(text string, width float32) {
+			gui.Text(c, text).FontSize(fsLabel).Font(monoFamily).Width(width).
+				TextAlign(gui.End).SingleLine()
+		}
+		gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(0).
+			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+			AlignItems(gui.Center).Children(func() {
+			gui.Text(c, "合计").FontSize(fsLabel).Bold().Width(240)
+			num(fmtInt(summary.Requests), 72)
+			num(fmtTokens(summary.InputTokens), 88)
+			num(fmtTokens(summary.OutputTokens), 88)
+			num(fmtTokens(summary.CachedTokens), 88)
+			num(fmtTokens(total), 88)
+			gui.Text(c, "$"+fmtMoney(summary.Cost)).FontSize(fsLabel).Font(monoFamily).
+				Grow(1).TextAlign(gui.End).SingleLine()
 		})
 	})
 }
@@ -336,13 +345,4 @@ func storageLabel(degraded bool) string {
 		return "降级（内存，重启丢失）"
 	}
 	return "SQLite"
-}
-
-func indexOf(list []string, want string) int {
-	for i, v := range list {
-		if v == want {
-			return i
-		}
-	}
-	return 0
 }

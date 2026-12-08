@@ -11,7 +11,7 @@ import (
 func fieldWith(c *gui.Context, label, hint string, build func()) {
 	gui.Column(c).Gap(spXS).Children(func() {
 		gui.Row(c).Gap(spXS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, label).FontSize(11).Bold()
+			gui.Text(c, label).FontSize(fsLabel).Bold()
 			if hint != "" {
 				hintIcon(c, label, hint)
 			}

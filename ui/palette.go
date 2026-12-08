@@ -30,13 +30,14 @@ func (s *uiState) paletteDialog(c *gui.Context) {
 			gui.TextInput(c, &s.paletteQuery).FillWidth().AutoFocus().
 				Placeholder("搜索页面或动作…")
 			items := s.paletteItems()
-			gui.Text(c, fmt.Sprintf("%d 个结果", len(items))).FontSize(fsLabel).
+			gui.Text(c, fmt.Sprintf("%d 个结果", len(items))).FontSize(fsMicro).
 				Font(monoFamily).TextColor(t.TextMuted).SingleLine()
 		})
 
 		items := s.paletteItems()
 		if len(items) == 0 {
-			gui.Text(c, "没有匹配的页面或动作").FontSize(fsBody).TextColor(t.TextMuted)
+			emptyState(c, "没有匹配的页面或动作", "换一个关键字，或按 Esc 关闭")
+			s.paletteKeycaps(c)
 			return
 		}
 
@@ -47,7 +48,7 @@ func (s *uiState) paletteDialog(c *gui.Context) {
 			listHeight = 320
 		}
 		gui.Scroll(c).Height(listHeight).FillWidth().Children(func() {
-			gui.Column(c).FillWidth().Gap(2).Children(func() {
+			gui.Column(c).FillWidth().Gap(1).Children(func() {
 				for _, item := range items {
 					s.paletteRow(c, item)
 				}
@@ -62,18 +63,18 @@ func (s *uiState) paletteDialog(c *gui.Context) {
 func (s *uiState) paletteKeycaps(c *gui.Context) {
 	t := c.Theme()
 	keycap := func(label string) {
-		gui.Box(c).Height(20).Padding(0, 6).Radius(4).Center().
-			Background(t.TextMuted.Alpha(0.08)).Border(1, t.Border).Children(func() {
-			gui.Text(c, label).FontSize(9).Font(monoFamily).TextColor(t.TextMuted)
+		gui.Box(c).Height(18).Padding(0, 6).Radius(4).Center().
+			Background(t.SurfaceHover).Border(1, t.Border).Children(func() {
+			gui.Text(c, label).FontSize(fsMicro).Font(monoFamily).TextColor(t.TextMuted)
 		})
 	}
-	gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
+	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
 		keycap("Enter")
-		gui.Text(c, "选择").FontSize(fsLabel).TextColor(t.TextMuted)
+		gui.Text(c, "选择").FontSize(fsMicro).TextColor(t.TextMuted)
 		keycap("Esc")
-		gui.Text(c, "关闭").FontSize(fsLabel).TextColor(t.TextMuted)
+		gui.Text(c, "关闭").FontSize(fsMicro).TextColor(t.TextMuted)
 		keycap("Ctrl 1..9")
-		gui.Text(c, "直达页面").FontSize(fsLabel).TextColor(t.TextMuted)
+		gui.Text(c, "直达页面").FontSize(fsMicro).TextColor(t.TextMuted)
 	})
 }
 
@@ -83,19 +84,19 @@ func (s *uiState) paletteKeycaps(c *gui.Context) {
 // lives, so two similar entries stay distinguishable.
 func (s *uiState) paletteRow(c *gui.Context, item paletteItem) {
 	t := c.Theme()
-	row := gui.Row(c).FillWidth().Padding(6, 10).Radius(7).Gap(spS).
+	row := gui.Row(c).FillWidth().Padding(6, 9).Radius(5).Gap(spS).
 		AlignItems(gui.Center).Cursor(gui.CursorPointer)
 	if row.Hovered() {
 		row.Background(t.SurfaceHover)
 	}
 	row.Children(func() {
 		if item.Icon != nil {
-			gui.Icon(c, item.Icon()).FontSize(14).TextColor(t.TextMuted)
+			gui.Icon(c, item.Icon()).FontSize(fsBody).TextColor(t.TextMuted)
 		}
-		gui.Text(c, item.Label).FontSize(12).SingleLine()
+		gui.Text(c, item.Label).FontSize(fsBody).SingleLine()
 		gui.Spacer(c)
 		if item.Hint != "" {
-			gui.Text(c, item.Hint).FontSize(10).TextColor(t.TextMuted).SingleLine()
+			gui.Text(c, item.Hint).FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
 		}
 	})
 	if row.Clicked() {

@@ -11,41 +11,38 @@ import (
 	"github.com/learningdog1/ada_prune/internal/store"
 )
 
-// dashboardPage is the landing page: the instrument strip, the last day's
+// dashboardPage is the landing page: the instrument band, the last day's
 // traffic beside the health of every provider, then the recent calls beside
-// where the service lives.
+// where the service lives. Wide windows pair the cards two by two; a narrow one
+// stacks them in the same reading order.
 func (s *uiState) dashboardPage(c *gui.Context) {
-	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
-		gui.Column(c).FillWidth().Padding(32, spL, spL, 32).Gap(spM).Children(func() {
-			s.errorLine(c)
+	s.pageScroll(c, func() {
+		s.errorLine(c)
 
-			// First run: the three steps with their actions beat a lone empty
-			// state, because the next move is a click instead of a direction.
-			if len(s.providers) == 0 {
-				s.onboardingLayout(c)
-				return
-			}
+		// First run: the three steps with their actions beat a lone empty
+		// state, because the next move is a click instead of a direction.
+		if len(s.providers) == 0 {
+			s.onboardingLayout(c)
+			return
+		}
 
-			s.kpiBand(c)
+		s.kpiBand(c)
 
-			// Wide windows pair the chart with the health card; a narrow one
-			// stacks them in the same order.
-			if s.twoColumn(c) {
-				gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
-					gui.Column(c).Grow(3).Children(func() { s.chartCard(c) })
-					gui.Column(c).Grow(2).Children(func() { s.healthCard(c) })
-				})
-				gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
-					gui.Column(c).Grow(3).Children(func() { s.recentCard(c) })
-					gui.Column(c).Grow(2).Children(func() { s.serviceCard(c) })
-				})
-				return
-			}
-			s.chartCard(c)
-			s.healthCard(c)
-			s.recentCard(c)
-			s.serviceCard(c)
-		})
+		if s.twoColumn(c) {
+			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
+				gui.Column(c).Grow(3).Children(func() { s.chartCard(c) })
+				gui.Column(c).Grow(2).Children(func() { s.healthCard(c) })
+			})
+			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
+				gui.Column(c).Grow(3).Children(func() { s.recentCard(c) })
+				gui.Column(c).Grow(2).Children(func() { s.serviceCard(c) })
+			})
+			return
+		}
+		s.chartCard(c)
+		s.healthCard(c)
+		s.recentCard(c)
+		s.serviceCard(c)
 	})
 }
 
@@ -58,8 +55,8 @@ func (s *uiState) twoColumn(c *gui.Context) bool {
 
 // ---- KPI band ----
 
-// kpiBand is the one-surface instrument strip: five readings, hairline
-// separators, mono numerals, each compare line colored by its verdict.
+// kpiBand is the one-surface instrument band: five readings, hairline
+// separators, tabular numerals, each compare line colored by its verdict.
 func (s *uiState) kpiBand(c *gui.Context) {
 	yesterday := s.dayBucket(yesterdayDay())
 	cells := []kpiCell{
@@ -141,19 +138,18 @@ func yesterdayDay() string {
 
 // ---- chart ----
 
-// chartCard is the 24 hour traffic card: title, legend, the bars with hour
-// ticks, and the footer that reads the window back.
+// chartCard is the 24 hour traffic surface: title and legend in its header,
+// the bars with hour ticks, and a footer that reads the window back.
 func (s *uiState) chartCard(c *gui.Context) {
-	t := c.Theme()
-	card(c, func() {
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "24 小时流量").FontSize(fsCard).Bold()
-			gui.Text(c, "每小时请求与错误").FontSize(fsLabel).TextColor(t.TextMuted)
-			gui.Spacer(c)
+	surface(c, func() {
+		panelHeader(c, "24 小时流量", "每小时请求与错误", func() {
+			t := c.Theme()
 			legendDot(c, t.Accent, "请求")
 			legendDot(c, t.Danger, "错误")
 		})
-		s.chart(c)
+		panelBody(c, func() {
+			s.chart(c)
+		})
 	})
 }
 
@@ -165,7 +161,7 @@ func (s *uiState) chart(c *gui.Context) {
 	t := c.Theme()
 	points := s.overview.Last24h.Points
 	if len(points) == 0 {
-		emptyState(c, "还没有请求", "数据面收到第一笔调用后这里就会有柱状图")
+		emptyPanel(c, iconUsage(), "还没有请求", "数据面收到第一笔调用后这里就会有柱状图", nil)
 		return
 	}
 	peak := s.overview.Last24h.Peak
@@ -190,6 +186,9 @@ func (s *uiState) chart(c *gui.Context) {
 					return
 				}
 				height := float32(point.Requests) / float32(peak) * 96
+				if height < 4 {
+					height = 4
+				}
 				if point.Errors > 0 {
 					// The error segment rides on top of the request volume.
 					errHeight := height * float32(point.Errors) / float32(point.Requests)
@@ -197,16 +196,11 @@ func (s *uiState) chart(c *gui.Context) {
 					gui.Box(c).FillWidth().Height(errHeight).Radius(2).Background(t.Danger)
 					if baseHeight > 0 {
 						gui.Box(c).FillWidth().Height(baseHeight).Radius(2).
-							Background(t.Accent.Alpha(0.55))
+							Background(t.Accent)
 					}
 					return
 				}
-				bar := gui.Box(c).FillWidth().Radius(3)
-				if float32(point.Requests)/float32(peak) > 0.9 {
-					bar.Height(height).Background(t.Accent)
-				} else {
-					bar.Height(height).Background(t.Accent.Alpha(0.55))
-				}
+				gui.Box(c).FillWidth().Height(height).Radius(2).Background(t.Accent)
 			})
 			col.Tooltip(label)
 		}
@@ -219,7 +213,7 @@ func (s *uiState) chart(c *gui.Context) {
 			gui.Column(c).Grow(1).Children(func() {
 				if i%6 == 0 {
 					gui.Text(c, time.UnixMilli(point.TS).Format("15")).
-						FontSize(fsLabel).Font(monoFamily).TextColor(c.Theme().TextMuted)
+						FontSize(fsMicro).Font(monoFamily).TextColor(t.TextMuted)
 				}
 			})
 		}
@@ -234,8 +228,8 @@ func (s *uiState) chart(c *gui.Context) {
 		errorRate = float64(errors) / float64(s.overview.Last24h.Total) * 100
 	}
 	gui.Row(c).FillWidth().Gap(spL).AlignItems(gui.Center).Children(func() {
-		gui.Text(c, "合计 "+fmtInt(s.overview.Last24h.Total)).FontSize(fsBody).Font(monoFamily).
-			TextColor(c.Theme().TextMuted)
+		gui.Text(c, "合计 "+fmtInt(s.overview.Last24h.Total)).FontSize(fsLabel).
+			Font(monoFamily).TextColor(textSecondary(t))
 		peakAt := ""
 		if len(points) > 0 {
 			best := points[0]
@@ -246,54 +240,53 @@ func (s *uiState) chart(c *gui.Context) {
 			}
 			peakAt = "（" + time.UnixMilli(best.TS).Format("15:04") + "）"
 		}
-		gui.Text(c, "峰值 "+fmtInt(s.overview.Last24h.Peak)+" /h"+peakAt).FontSize(fsBody).
-			Font(monoFamily).TextColor(c.Theme().TextMuted)
-		gui.Text(c, fmt.Sprintf("错误率 %.1f%%", errorRate)).FontSize(fsBody).Font(monoFamily).
-			TextColor(c.Theme().TextMuted)
+		gui.Text(c, "峰值 "+fmtInt(s.overview.Last24h.Peak)+" /h"+peakAt).FontSize(fsLabel).
+			Font(monoFamily).TextColor(textSecondary(t))
+		gui.Text(c, fmt.Sprintf("错误率 %.1f%%", errorRate)).FontSize(fsLabel).
+			Font(monoFamily).TextColor(textSecondary(t))
 		gui.Spacer(c)
 		yesterday := s.dayBucket(yesterdayDay())
 		if yesterday.Requests > 0 {
 			change := (float64(s.overview.Last24h.Total) - float64(yesterday.Requests)) /
 				float64(yesterday.Requests) * 100
-			gui.Text(c, fmt.Sprintf("较昨日 %+.1f%%", change)).FontSize(fsBody).Font(monoFamily).
-				TextColor(c.Theme().TextMuted)
+			gui.Text(c, fmt.Sprintf("较昨日 %+.1f%%", change)).FontSize(fsLabel).
+				Font(monoFamily).TextColor(textSecondary(t))
 		}
 	})
 }
 
 // ---- health ----
 
-// healthCard is the 上游健康 card: one row per provider with its credential
-// and model meters, ending in the week's availability line.
+// healthCard is the 上游健康 surface: one row per provider with its credential
+// and model counts, ending in the week's availability line.
 func (s *uiState) healthCard(c *gui.Context) {
 	t := c.Theme()
-	card(c, func() {
-		models := int64(0)
-		for _, p := range s.providers {
-			models += p.ModelCount
-		}
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "上游健康").FontSize(fsCard).Bold()
-			gui.Text(c, fmt.Sprintf("%d 个上游 · %d 个模型", len(s.providers), models)).
-				FontSize(fsLabel).TextColor(t.TextMuted)
-			gui.Spacer(c)
-			if linkButton(c, "管理").Clicked() {
-				s.navigate("/providers")
-			}
-		})
-		gui.Divider(c)
-
+	models := int64(0)
+	for _, p := range s.providers {
+		models += p.ModelCount
+	}
+	surface(c, func() {
+		panelHeader(c,
+			"上游健康",
+			fmt.Sprintf("%d 个上游 · %d 个模型", len(s.providers), models),
+			func() {
+				if linkButton(c, "管理").Clicked() {
+					s.navigate("/providers")
+				}
+			})
 		if len(s.providers) == 0 {
-			emptyState(c, "还没有供应商", "到「供应商」页新建一个，或点右上角的新建供应商")
+			panelBody(c, func() {
+				emptyState(c, "还没有供应商", "到「供应商」页新建一个，或点右上角的「+ 新建供应商」")
+			})
 			return
 		}
-		gui.Column(c).FillWidth().Gap(spM).Children(func() {
-			for _, p := range s.providers {
-				s.healthRow(c, p)
+		gui.Column(c).FillWidth().Children(func() {
+			for i, p := range s.providers {
+				s.healthRow(c, i, p, i == len(s.providers)-1)
 			}
 		})
 
-		gui.Divider(c)
+		// The availability line closes the surface under its own hairline.
 		availability := 100.0
 		total7d := int64(0)
 		for _, r := range s.usageDaily.Rows {
@@ -302,50 +295,48 @@ func (s *uiState) healthCard(c *gui.Context) {
 		if total7d > 0 {
 			availability = float64(total7d-s.failed7d) / float64(total7d) * 100
 		}
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "过去 7 天可用性").FontSize(fsBody).TextColor(t.TextMuted)
-			gui.Text(c, fmt.Sprintf("%.1f%%", availability)).FontSize(fsBody).Font(monoFamily).
-				TextColor(t.Success)
+		gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(spS).
+			BorderWidth(1, 0, 0, 0).AlignItems(gui.Center).Children(func() {
+			gui.Text(c, "过去 7 天可用性").FontSize(fsLabel).TextColor(t.TextMuted)
+			gui.Text(c, fmt.Sprintf("%.1f%%", availability)).FontSize(fsLabel).
+				Font(monoFamily).TextColor(t.Success)
 			gui.Spacer(c)
-			gui.Text(c, fmtInt(s.failed7d)+" 次失败").FontSize(fsLabel).TextColor(t.TextMuted)
+			gui.Text(c, fmtInt(s.failed7d)+" 次失败").FontSize(fsMicro).TextColor(t.TextMuted)
 		})
 	})
 }
 
-// healthRow is one provider's line: initials, name, protocol and host, the
-// credential and model meters, and the state pill. The whole row opens the
-// provider's page with it selected.
-func (s *uiState) healthRow(c *gui.Context, p admin.ProviderView) {
+// healthRow is one provider's line: initials, then two lines — the name with
+// its state beside it, and what the row is worth knowing underneath. The whole
+// row opens the provider's page with it selected.
+func (s *uiState) healthRow(c *gui.Context, index int, p admin.ProviderView, last bool) {
 	t := c.Theme()
-	row := gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).
-		Cursor(gui.CursorPointer)
+	row := gui.Row(c.Key(fmt.Sprintf("health-%d", p.ID))).FillWidth().
+		Padding(rowPaddingV, cardPadding).Gap(spM).
+		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
+		AlignItems(gui.Center).Cursor(gui.CursorPointer)
+	if last {
+		row.BorderWidth(0)
+	}
 	if row.Hovered() {
-		row.Background(t.SurfaceHover).Radius(8)
+		row.Background(t.SurfaceHover)
 	}
 	row.Children(func() {
 		avatarBadge(c, p.Kind)
-		gui.Column(c).Width(150).Gap(1).Children(func() {
-			gui.Text(c, p.Name).FontSize(fsBody).SingleLine()
-			gui.Text(c, s.providerProtocolLabel(p)+" · "+hostOf(p.BaseURL)).FontSize(fsLabel).
-				TextColor(t.TextMuted).SingleLine()
-		})
-		gui.Spacer(c)
-		meterRow(c, "凭据 "+fmtInt(p.ActiveCredentialCount)+"/"+fmtInt(p.CredentialCount),
-			p.ActiveCredentialCount, p.CredentialCount)
-		meterRow(c, "模型 "+fmtInt(p.EnabledModelCount)+"/"+fmtInt(p.ModelCount),
-			p.EnabledModelCount, p.ModelCount)
-		gui.Row(c).Width(90).Justify(gui.End).Children(func() {
-			healthPill(c, p)
+		gui.Column(c).Grow(1).Gap(1).Children(func() {
+			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
+				gui.Text(c, p.Name).FontSize(fsBody).Bold().SingleLine()
+				healthPill(c, p)
+			})
+			gui.Text(c, strings.Join([]string{
+				s.providerProtocolLabel(p),
+				"凭据 " + fmtInt(p.ActiveCredentialCount) + "/" + fmtInt(p.CredentialCount),
+				"模型 " + fmtInt(p.EnabledModelCount) + "/" + fmtInt(p.ModelCount),
+				hostOf(p.BaseURL),
+			}, " · ")).FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
 		})
 	})
-	if row.Clicked() {
-		index := 0
-		for i, listed := range s.providers {
-			if listed.ID == p.ID {
-				index = i
-				break
-			}
-		}
+	if row.Clicked() || row.Shortcut(0, gui.KeyEnter) || row.Shortcut(0, gui.KeySpace) {
 		s.navigate("/providers")
 		s.providerSel = index
 	}
@@ -356,128 +347,134 @@ func healthPill(c *gui.Context, p admin.ProviderView) {
 	t := c.Theme()
 	switch {
 	case !p.Enabled:
-		pill(c, "已停用", t.TextMuted, t.TextMuted.Alpha(0.1))
+		statusBadge(c, t.TextMuted, "已停用")
 	case p.Routable:
-		pill(c, "正常", t.Success, t.Success.Alpha(0.12))
+		statusBadge(c, t.Success, "正常")
 	default:
-		pill(c, routableReasonLabel(p.RoutableReason), t.Warning, t.Warning.Alpha(0.12))
+		statusBadge(c, t.Warning, routableReasonLabel(p.RoutableReason))
 	}
-}
-
-// linkButton is a quiet in-page link: accent text with a chevron. The text
-// itself is the accessible name, so the chevron stays unlabeled.
-func linkButton(c *gui.Context, label string) gui.Element {
-	t := c.Theme()
-	b := gui.Row(c).Gap(2).AlignItems(gui.Center).Padding(2, 6).Radius(5).
-		Cursor(gui.CursorPointer)
-	b.Children(func() {
-		gui.Text(c, label).FontSize(fsBody).TextColor(t.Accent)
-		gui.Icon(c, iconChevronRight()).FontSize(10).TextColor(t.Accent)
-	})
-	return b
 }
 
 // ---- recent ----
 
-// recentCard is the 最近请求 card: the last calls with their verdicts, and the
-// link into the full log.
+// recentCard is the 最近请求 surface: the last calls with their verdicts, and
+// the link into the full log. Rows carry the model's display name over its
+// public id, the same two-line reading the log table uses.
 func (s *uiState) recentCard(c *gui.Context) {
 	t := c.Theme()
-	card(c, func() {
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "最近请求").FontSize(fsCard).Bold()
-			gui.Spacer(c)
+	surface(c, func() {
+		panelHeader(c, "最近请求", "", func() {
 			if s.liveTail {
-				pill(c, "实时尾已 · 5 秒轮询", t.Success, t.Success.Alpha(0.12))
+				statusBadge(c, t.Success, "实时尾巴 · 5 秒轮询")
 			}
 			if linkButton(c, "全部日志").Clicked() {
 				s.navigate("/logs")
 			}
 		})
-		gui.Divider(c)
 
 		rows := s.logs.Rows
 		if len(rows) == 0 {
-			emptyState(c, "还没有请求", "把下游工具的 Base URL 指向本服务即可")
+			panelBody(c, func() {
+				emptyState(c, "还没有请求", "把下游工具的 Base URL 指向本服务即可")
+			})
 			return
 		}
-		header := gui.Row(c).FillWidth().Padding(spXS, 0).Gap(spM).Children(func() {
-			gui.Text(c, "时间").FontSize(fsLabel).TextColor(t.TextMuted).Width(70)
-			gui.Text(c, "对外模型").FontSize(fsLabel).TextColor(t.TextMuted).Grow(1)
-			gui.Text(c, "状态").FontSize(fsLabel).TextColor(t.TextMuted).Width(56)
-			gui.Text(c, "TTFT").FontSize(fsLabel).TextColor(t.TextMuted).Width(64)
-			gui.Text(c, "耗时").FontSize(fsLabel).TextColor(t.TextMuted).Width(64)
-			gui.Text(c, "费用").FontSize(fsLabel).TextColor(t.TextMuted).Width(70)
-		})
-		_ = header
-		for _, entry := range rows {
-			entry := entry
-			row := gui.Row(c).FillWidth().Padding(spXS, 0).Gap(spM).AlignItems(gui.Center).
-				Cursor(gui.CursorPointer)
-			if row.Hovered() {
-				row.Background(t.SurfaceHover).Radius(8)
+		previous := s.recentSel
+		s.recentTable.Selected = &s.recentSel
+		s.recentTable.Key = func(i int) any {
+			if i >= 0 && i < len(rows) {
+				return rows[i].ID
 			}
-			row.Children(func() {
-				gui.Text(c, time.UnixMilli(entry.TS).Format("15:04:05")).FontSize(fsBody).
-					Font(monoFamily).TextColor(t.TextMuted).Width(70)
-				gui.Text(c, entry.Model).FontSize(fsBody).Grow(1).SingleLine()
-				gui.Row(c).Width(56).Children(func() {
-					statusPillCode(c, entry.StatusCode, false)
+			return i
+		}
+		// The table scrolls inside the surface; the height is the rows' own,
+		// capped so the card never runs past the window.
+		height := float32(len(rows))*38 + 32
+		if height > 260 {
+			height = 260
+		}
+		gui.Table(c, &s.recentTable, []gui.TableColumn{
+			{Title: "时间", Width: 72},
+			{Title: "模型"},
+			{Title: "状态", Width: 64},
+			{Title: "TTFT", Width: 58, Align: gui.End},
+			{Title: "耗时", Width: 58, Align: gui.End},
+			{Title: "费用", Width: 62, Align: gui.End},
+		}, len(rows), func(row, col int) {
+			if row < 0 || row >= len(rows) {
+				return
+			}
+			entry := rows[row]
+			selected := row == s.recentSel
+			primary, secondary := rowColors(c, selected)
+			switch col {
+			case 0:
+				gui.Text(c, time.UnixMilli(entry.TS).Format("15:04:05")).FontSize(fsMicro).
+					Font(monoFamily).TextColor(secondary)
+			case 1:
+				name := s.modelDisplayName(entry.Model)
+				gui.Column(c).Gap(0).Children(func() {
+					gui.Text(c, name).FontSize(fsBody).LineHeight(1.25).
+						TextColor(primary).SingleLine()
+					if name != entry.Model {
+						gui.Text(c, entry.Model).FontSize(fsMicro).LineHeight(1.25).
+							TextColor(secondary).SingleLine()
+					}
 				})
-				gui.Text(c, fmtDuration(entry.TTFTMs)).FontSize(fsBody).Font(monoFamily).
-					TextColor(t.TextMuted).Width(64)
-				gui.Text(c, fmtDuration(entry.DurationMs)).FontSize(fsBody).Font(monoFamily).
-					TextColor(t.TextMuted).Width(64)
-				gui.Text(c, "$"+fmtMoney(entry.Cost)).FontSize(fsBody).Font(monoFamily).
-					TextColor(t.TextMuted).Width(70)
-			})
-			if row.Clicked() {
-				s.navigate("/logs")
+			case 2:
+				statusPillCode(c, entry.StatusCode, selected)
+			case 3:
+				gui.Text(c, fmtDuration(entry.TTFTMs)).FontSize(fsBody).
+					Font(monoFamily).TextColor(secondary)
+			case 4:
+				gui.Text(c, fmtDuration(entry.DurationMs)).FontSize(fsBody).
+					Font(monoFamily).TextColor(secondary)
+			case 5:
+				gui.Text(c, "$"+fmtMoney(entry.Cost)).FontSize(fsBody).
+					Font(monoFamily).TextColor(secondary)
 			}
+		}).Height(height)
+		if s.recentSel != previous && s.recentSel >= 0 {
+			s.navigate("/logs")
 		}
 	})
 }
 
 // ---- service info ----
 
-// serviceCard is the 服务信息 card: where the gateway listens, where the data
+// serviceCard is the 服务信息 surface: where the gateway listens, where the data
 // lives, what the adapters can do.
 func (s *uiState) serviceCard(c *gui.Context) {
 	t := c.Theme()
-	card(c, func() {
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "服务信息").FontSize(fsCard).Bold()
-			gui.Spacer(c)
-			pill(c, storageLabel(s.overview.Degraded), t.TextMuted, t.TextMuted.Alpha(0.1))
+	surface(c, func() {
+		panelHeader(c, "服务信息", "", func() {
+			tag(c, storageLabel(s.overview.Degraded), t.TextMuted, t.SurfaceHover)
 		})
-		gui.Divider(c)
-
-		s.serviceRow(c, "监听地址", s.endpoint(), "复制", func(c *gui.Context) {
-			c.WriteClipboard(s.endpoint())
-			s.flash("已复制到剪贴板", false)
+		panelBody(c, func() {
+			s.serviceRow(c, "监听地址", s.endpoint(), "复制")
+			s.serviceRow(c, "数据目录", s.overview.DataDir, "")
+			s.serviceRow(c, "在途", fmt.Sprintf("当前 %s（上限见设置）", fmtInt(s.overview.Inflight)), "")
+			s.serviceRow(c, "适配器",
+				fmt.Sprintf("%d 个 · %s", len(s.adapters), s.adapterCapabilitySummary()), "")
+			gui.Divider(c)
+			if linkButton(c, "查看服务与日志").Clicked() {
+				s.navigate("/logs")
+			}
 		})
-		s.serviceRow(c, "数据目录", s.overview.DataDir, "", nil)
-		s.serviceRow(c, "在途", fmt.Sprintf("当前 %s（上限见设置）", fmtInt(s.overview.Inflight)), "", nil)
-
-		caps := s.adapterCapabilitySummary()
-		s.serviceRow(c, "适配器", fmt.Sprintf("%d 个 · %s", len(s.adapters), caps), "", nil)
-
-		gui.Divider(c)
-		if linkButton(c, "查看服务与日志").Clicked() {
-			s.navigate("/logs")
-		}
 	})
 }
 
 // serviceRow is one info line with an optional trailing action.
-func (s *uiState) serviceRow(c *gui.Context, label, value, action string, fn func(*gui.Context)) {
+func (s *uiState) serviceRow(c *gui.Context, label, value, action string) {
 	t := c.Theme()
 	gui.Row(c).FillWidth().Gap(spM).AlignItems(gui.Center).Children(func() {
-		gui.Text(c, label).FontSize(fsBody).TextColor(t.TextMuted).Width(90)
-		gui.Text(c, value).FontSize(fsBody).Font(monoFamily).Grow(1).SingleLine().Tooltip(value)
+		gui.Text(c, label).FontSize(fsLabel).TextColor(t.TextMuted).Width(76).SingleLine()
+		gui.Text(c, value).FontSize(fsLabel).Font(monoFamily).TextColor(textSecondary(t)).
+			Grow(1).SingleLine().Tooltip(value)
 		if action != "" {
-			if linkButton(c, action).Clicked() && fn != nil {
-				fn(c)
+			if linkButton(c, action).Clicked() {
+				c.WriteClipboard(value)
+				s.flash("已复制到剪贴板", false)
 			}
 		}
 	})
@@ -505,11 +502,7 @@ func (s *uiState) adapterCapabilitySummary() string {
 	if len(parts) == 0 {
 		return "基础转发"
 	}
-	out := parts[0]
-	for _, p := range parts[1:] {
-		out += " / " + p
-	}
-	return out
+	return strings.Join(parts, " / ")
 }
 
 // hostOf reduces a base URL to its host:port, the way the health rows read.
@@ -542,87 +535,90 @@ func (s *uiState) onboardingLayout(c *gui.Context) {
 	s.onboardingClientCard(c)
 }
 
-// onboardingGuideCard is the 三步把网关接上 card: one numbered step per line,
+// onboardingGuideCard is the 三步把网关接上 surface: one numbered step per line,
 // each with its own action. A step's action enables when its prerequisite is
 // met, so the order the design draws is also the order the buttons allow.
 func (s *uiState) onboardingGuideCard(c *gui.Context) {
 	t := c.Theme()
-	card(c, func() {
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "三步把网关接上").FontSize(fsSection).Bold()
-			gui.Spacer(c)
-			pill(c, "等待接入", t.Warning, t.Warning.Alpha(0.12))
+	surface(c, func() {
+		panelHeader(c, "三步把网关接上", "", func() {
+			statusBadge(c, t.Warning, "等待接入")
 		})
-		gui.Text(c, "网关已在 "+s.endpoint()+" 监听，数据目录已初始化。接上第一个上游后，"+
-			"健康度与请求日志会自动出现。").FontSize(fsBody).TextColor(t.TextMuted)
-		gui.Divider(c)
+		panelBody(c, func() {
+			gui.Text(c, "网关已在 "+s.endpoint()+" 监听，数据目录已初始化。接上第一个上游后，"+
+				"健康度与请求日志会自动出现。").FontSize(fsLabel).TextColor(t.TextMuted).
+				LineHeight(1.5)
+			gui.Divider(c)
 
-		hasProvider := len(s.providers) > 0
-		routable := int64(0)
-		for _, m := range s.models {
-			if m.Routable {
-				routable++
-			}
-		}
-		hasKey := len(s.clientKeys) > 0
-
-		s.onboardingStep(c, 1, "接入一个上游", "从这里开始",
-			"选择类型（API / 反代），填入基础地址与上游密钥。凭据会以加密形式写入本地数据库。",
-			hasProvider, func() { s.openNewProvider() }, "+ 新建供应商", true)
-		s.onboardingStep(c, 2, "添加模型", "",
-			"从上游拉取目录，或手填对外 ID。可路由的模型才会出现在 /v1/models 里。",
-			routable > 0, func() { s.openDiscover() }, "从上游拉取", hasProvider)
-		s.onboardingStep(c, 3, "创建客户端密钥", "",
-			"生成 sk-prune-*，把下游工具的 Base URL 指向网关。明文只显示一次。",
-			hasKey, func() { s.openKeyForm() }, "创建密钥", routable > 0)
-
-		gui.Divider(c)
-		done := 0
-		for _, ok := range []bool{hasProvider, routable > 0, hasKey} {
-			if ok {
-				done++
-			}
-		}
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, fmt.Sprintf("%d / 3", done)).FontSize(fsBody).Font(monoFamily).
-				TextColor(t.TextMuted)
-			gui.Box(c).FillWidth().Height(4).Radius(2).Background(t.Border).Children(func() {
-				if done > 0 {
-					gui.Box(c).Width(float32(done) / 3 * 220).Height(4).Radius(2).Background(t.Accent)
+			hasProvider := len(s.providers) > 0
+			routable := int64(0)
+			for _, m := range s.models {
+				if m.Routable {
+					routable++
 				}
+			}
+			hasKey := len(s.clientKeys) > 0
+
+			s.onboardingStep(c, 1, "接入一个上游", "从这里开始",
+				"选择类型（API / 反代），填入基础地址与上游密钥。凭据会以加密形式写入本地数据库。",
+				hasProvider, func() { s.openNewProvider() }, "+ 新建供应商", true)
+			s.onboardingStep(c, 2, "添加模型", "",
+				"从上游拉取目录，或手填对外 ID。可路由的模型才会出现在 /v1/models 里。",
+				routable > 0, func() { s.openDiscover() }, "从上游拉取", hasProvider)
+			s.onboardingStep(c, 3, "创建客户端密钥", "",
+				"生成 sk-prune-*，把下游工具的 Base URL 指向网关。明文只显示一次。",
+				hasKey, func() { s.openKeyForm() }, "创建密钥", routable > 0)
+
+			gui.Divider(c)
+			done := 0
+			for _, ok := range []bool{hasProvider, routable > 0, hasKey} {
+				if ok {
+					done++
+				}
+			}
+			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+				gui.Text(c, fmt.Sprintf("%d / 3", done)).FontSize(fsLabel).Font(monoFamily).
+					TextColor(t.TextMuted)
+				gui.Box(c).Width(180).Height(3).Radius(2).Background(t.Border).Children(func() {
+					if done > 0 {
+						gui.Box(c).Width(float32(done) / 3 * 180).Height(3).Radius(2).
+							Background(t.Accent)
+					}
+				})
+				gui.Text(c, "完成后总览会显示流量、错误与上游健康度").FontSize(fsMicro).
+					TextColor(t.TextMuted)
 			})
-			gui.Text(c, "完成后总览会显示流量、错误与上游健康度").FontSize(fsLabel).
-				TextColor(t.TextMuted)
 		})
 	})
 }
 
 // onboardingStep draws one numbered step with its action; a step whose
 // prerequisite is missing renders its button disabled with the reason nearby.
-func (s *uiState) onboardingStep(c *gui.Context, n int, title, tag, body string, done bool, action func(), label string, enabled bool) {
+func (s *uiState) onboardingStep(c *gui.Context, n int, title, tagText, body string, done bool, action func(), label string, enabled bool) {
 	t := c.Theme()
-	gui.Row(c).FillWidth().Gap(spM).AlignItems(gui.Center).Padding(spS, 0).Children(func() {
-		mark := gui.Box(c).Size(26, 26).Radius(13).Center()
+	gui.Row(c).FillWidth().Gap(spM).AlignItems(gui.Center).Padding(spXS, 0).Children(func() {
+		mark := gui.Box(c).Size(24, 24).Radius(12).Center()
 		if done {
 			mark.Background(t.Success.Alpha(0.14)).Children(func() {
-				gui.Icon(c, iconCheck()).FontSize(13).TextColor(t.Success).Label(title + "完成")
+				gui.Icon(c, iconCheck()).FontSize(fsLabel).TextColor(t.Success).
+					Label(title + "完成")
 			})
 		} else {
-			mark.Background(t.Accent.Alpha(0.12)).Children(func() {
-				gui.Text(c, strconv.Itoa(n)).FontSize(fsBody).Bold().TextColor(t.Accent)
+			mark.Background(accentWash(t)).Children(func() {
+				gui.Text(c, strconv.Itoa(n)).FontSize(fsLabel).Bold().TextColor(accentInk(t))
 			})
 		}
-		gui.Column(c).Grow(1).Gap(2).Children(func() {
+		gui.Column(c).Grow(1).Gap(1).Children(func() {
 			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-				gui.Text(c, title).FontSize(fsBody).Bold()
-				if tag != "" {
-					pill(c, tag, t.Accent, t.Accent.Alpha(0.12))
+				gui.Text(c, title).FontSize(fsBody).Bold().SingleLine()
+				if tagText != "" {
+					statusBadge(c, accentInk(t), tagText)
 				}
 			})
-			gui.Text(c, body).FontSize(fsLabel).TextColor(t.TextMuted)
+			gui.Text(c, body).FontSize(fsMicro).TextColor(t.TextMuted).LineHeight(1.45)
 		})
 		if done {
-			gui.Text(c, "已完成").FontSize(fsBody).TextColor(t.Success)
+			statusBadge(c, t.Success, "已完成")
 			return
 		}
 		if enabled {
@@ -635,77 +631,93 @@ func (s *uiState) onboardingStep(c *gui.Context, n int, title, tag, body string,
 	})
 }
 
-// onboardingSelfCheckCard is the 启动自检 card: what the shell verified at
+// onboardingSelfCheckCard is the 启动自检 surface: what the shell verified at
 // boot, each line checkable, the failed ones in the warning tone.
 func (s *uiState) onboardingSelfCheckCard(c *gui.Context) {
 	t := c.Theme()
-	card(c, func() {
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "启动自检").FontSize(fsCard).Bold()
-			gui.Spacer(c)
-			tone := t.Success
-			label := "网关就绪"
-			if s.overview.Degraded {
-				tone = t.Warning
-				label = "存储降级"
-			}
-			pill(c, label, tone, tone.Alpha(0.12))
-		})
-		gui.Divider(c)
-
-		check := func(ok bool, label, value string, warn bool) {
-			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-				tone := t.Success
-				if warn {
-					tone = t.Warning
-				}
-				if ok {
-					gui.Icon(c, iconCheck()).FontSize(12).TextColor(tone).Label(label + "通过")
-				} else {
-					gui.Icon(c, iconWarning()).FontSize(12).TextColor(tone).Label(label + "待办")
-				}
-				gui.Text(c, label).FontSize(fsBody).Grow(1)
-				gui.Text(c, value).FontSize(fsBody).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
-			})
+	surface(c, func() {
+		tone, label := t.Success, "网关就绪"
+		if s.overview.Degraded {
+			tone, label = t.Warning, "存储降级"
 		}
-		check(true, "监听地址", s.endpointHostPort(), false)
-		check(!s.overview.Degraded, "存储", storageLabel(s.overview.Degraded), s.overview.Degraded)
-		check(true, "适配器", fmt.Sprintf("%d 个已注册", len(s.adapters)), false)
-		check(len(s.providers) > 0, "上游", fmt.Sprintf("%d 个 · 待接入", len(s.providers)), len(s.providers) == 0)
+		panelHeader(c, "启动自检", "", func() {
+			statusBadge(c, tone, label)
+		})
+		panelBody(c, func() {
+			check := func(ok bool, name, value string, warn bool) {
+				gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+					tone := t.Success
+					if warn {
+						tone = t.Warning
+					}
+					if ok {
+						gui.Icon(c, iconCheck()).FontSize(fsMicro).TextColor(tone).
+							Label(name + "通过")
+					} else {
+						gui.Icon(c, iconWarning()).FontSize(fsMicro).TextColor(tone).
+							Label(name + "待办")
+					}
+					gui.Text(c, name).FontSize(fsLabel).Grow(1)
+					gui.Text(c, value).FontSize(fsLabel).Font(monoFamily).
+						TextColor(t.TextMuted).SingleLine()
+				})
+			}
+			check(true, "监听地址", s.endpointHostPort(), false)
+			check(!s.overview.Degraded, "存储", storageLabel(s.overview.Degraded), s.overview.Degraded)
+			check(true, "适配器", fmt.Sprintf("%d 个已注册", len(s.adapters)), false)
+			check(len(s.providers) > 0, "上游", fmt.Sprintf("%d 个 · 待接入", len(s.providers)),
+				len(s.providers) == 0)
 
-		gui.Divider(c)
-		gui.Text(c, "网关可接受请求，但对任何 /v1 调用都会因为「没有可用上游」返回 400。").
-			FontSize(fsLabel).TextColor(t.TextMuted)
+			gui.Divider(c)
+			gui.Text(c, "网关可接受请求，但对任何 /v1 调用都会因为「没有可用上游」返回 400。").
+				FontSize(fsMicro).TextColor(t.TextMuted).LineHeight(1.5)
+		})
 	})
 }
 
-// onboardingClientCard is the 客户端接入 card: the base URL, the env lines an
+// onboardingClientCard is the 客户端接入 surface: the base URL, the env lines an
 // OpenAI-compatible tool needs, and the endpoints the gateway serves.
 func (s *uiState) onboardingClientCard(c *gui.Context) {
 	t := c.Theme()
-	panel(c, "客户端接入 · OpenAI 兼容工具直接可用", func() {
-		gui.Row(c).FillWidth().Height(28).Padding(0, spM).Radius(6).
-			Background(t.Background).Border(1, t.Border).AlignItems(gui.Center).Children(func() {
-			gui.Text(c, s.endpoint()+"/v1").FontSize(fsBody).Font(monoFamily).Grow(1).SingleLine()
-			if iconButton(c, iconCopy(), "复制地址").FontSize(10).Padding(1, 6).Clicked() {
-				c.WriteClipboard(s.endpoint() + "/v1")
-				s.flash("已复制到剪贴板", false)
+	surface(c, func() {
+		panelHeader(c, "客户端接入", "OpenAI 兼容工具直接可用", nil)
+		panelBody(c, func() {
+			gui.Row(c).FillWidth().Height(28).Padding(0, spM).Radius(5).
+				Background(t.SurfaceHover).Border(1, t.Border).
+				AlignItems(gui.Center).Children(func() {
+				gui.Text(c, s.endpoint()+"/v1").FontSize(fsLabel).Font(monoFamily).
+					Grow(1).SingleLine()
+				if iconButton(c, iconCopy(), "复制地址").FontSize(fsMicro).Padding(1, 6).Clicked() {
+					c.WriteClipboard(s.endpoint() + "/v1")
+					s.flash("已复制到剪贴板", false)
+				}
+			})
+			gui.Column(c).FillWidth().Padding(spM).Radius(6).Background(t.SurfaceHover).
+				Gap(2).Children(func() {
+				gui.Text(c, "OPENAI_BASE_URL="+s.endpoint()+"/v1").FontSize(fsMicro).
+					Font(monoFamily).SingleLine()
+				gui.Text(c, "OPENAI_API_KEY=<创建密钥后自动生成>").FontSize(fsMicro).
+					Font(monoFamily).SingleLine()
+				gui.Text(c, "OPENAI_MODEL=prune/coding-primary").FontSize(fsMicro).
+					Font(monoFamily).SingleLine()
+			})
+			gui.Text(c, "密钥创建后会自动填充。模型 ID 需先在「模型」页确认可路由。").
+				FontSize(fsMicro).TextColor(t.TextMuted).LineHeight(1.45)
+			gui.Divider(c)
+			if len(s.endpoints) == 0 {
+				emptyState(c, "还没有端点", "内置的三条端点始终可用")
+				return
+			}
+			for i, ep := range s.endpoints {
+				gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+					gui.Icon(c, iconCheck()).FontSize(fsMicro).TextColor(t.Success).
+						Label(ep.Path + "可用")
+					gui.Text(c, ep.Name).FontSize(fsLabel).Grow(1).SingleLine()
+					gui.Text(c, ep.Path).FontSize(fsMicro).Font(monoFamily).
+						TextColor(t.TextMuted).SingleLine()
+				})
+				_ = i
 			}
 		})
-		gui.Column(c).FillWidth().Padding(spM).Radius(8).Background(t.Background).Gap(2).Children(func() {
-			gui.Text(c, "OPENAI_BASE_URL="+s.endpoint()+"/v1").FontSize(fsBody).Font(monoFamily)
-			gui.Text(c, "OPENAI_API_KEY=<创建密钥后自动生成>").FontSize(fsBody).Font(monoFamily)
-			gui.Text(c, "OPENAI_MODEL=prune/coding-primary").FontSize(fsBody).Font(monoFamily)
-		})
-		gui.Text(c, "密钥创建后会自动填充。模型 ID 需先在「模型」页确认可路由。").
-			FontSize(fsLabel).TextColor(t.TextMuted)
-		gui.Divider(c)
-		for _, ep := range s.endpoints {
-			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-				gui.Icon(c, iconCheck()).FontSize(11).TextColor(t.Success).Label(ep.Path + "可用")
-				gui.Text(c, ep.Name).FontSize(fsBody).Grow(1)
-				gui.Text(c, ep.Path).FontSize(fsBody).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
-			})
-		}
 	})
 }

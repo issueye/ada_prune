@@ -2,10 +2,11 @@ package ui
 
 import (
 	"fmt"
-	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/gateway"
 	"strings"
 	"sync"
+
+	gui "github.com/egoist/mygo/ui"
+	"github.com/learningdog1/ada_prune/internal/gateway"
 )
 
 // Spacing scale, in DIPs. The last step covers the page gutters.
@@ -18,41 +19,192 @@ const (
 	spXXL float32 = 32
 )
 
-// card is the base surface: a rounded panel with a hairline border.
+// The console's geometry. Every surface in the app draws from these three
+// numbers, so a card in the log page and a card in settings share one edge.
+const (
+	// cardRadius is the corner of a surface: panels, the workspace card, the
+	// modal sheet. Controls take the theme's smaller Radius.
+	cardRadius float32 = 8
+	// cardPadding is the inset of a panel's body.
+	cardPadding float32 = spL
+	// rowPaddingV is the vertical inset of a full-bleed list row, which is
+	// what keeps a dense table and a settings list at the same rhythm.
+	rowPaddingV float32 = 9
+)
+
+// ---- surfaces ----
+
+// card is a framed surface with its own padding: a white panel on the canvas,
+// separated from what is behind it by one hairline rule and an 8px corner. No
+// shadow — depth in this console is a rule, not a blur.
 func card(c *gui.Context, fn func()) {
 	t := c.Theme()
-	gui.Column(c).FillWidth().Padding(spL).Gap(spM).Radius(12).
-		Background(t.Surface).Border(1, t.Border).Children(fn)
+	gui.Column(c).FillWidth().Padding(cardPadding).Gap(spM).Radius(cardRadius).
+		Background(t.Surface).Border(1, t.Border).Clip().Children(fn)
 }
 
-// panel is a card with a title and a divider.
+// surface is card's padding-free sibling, for a panel that draws its own
+// full-bleed header, rows and footer: the border and the corner are the
+// container's, the rhythm inside is the caller's.
+func surface(c *gui.Context, fn func()) {
+	t := c.Theme()
+	gui.Column(c).FillWidth().Radius(cardRadius).Background(t.Surface).
+		Border(1, t.Border).Clip().Children(fn)
+}
+
+// surfaceWidth is surface at a fixed width, for a panel that stands beside the
+// page's main column rather than filling it (the chat picker, a detail rail).
+func surfaceWidth(c *gui.Context, width float32, fn func()) {
+	t := c.Theme()
+	gui.Column(c).Width(width).FillHeight().Radius(cardRadius).
+		Background(t.Surface).Border(1, t.Border).Clip().Children(fn)
+}
+
+// panelBody is the padded region under a full-bleed header.
+func panelBody(c *gui.Context, fn func()) {
+	gui.Column(c).FillWidth().Padding(cardPadding).Gap(spM).Children(fn)
+}
+
+// panelHeader is the band across the top of a surface: the title (and an
+// optional caption) on the left, the surface's own actions on the right, and
+// a hairline under both so the body starts on a clean edge.
+func panelHeader(c *gui.Context, title, caption string, actions func()) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Padding(11, cardPadding).Gap(spS).
+		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
+		AlignItems(gui.Center).Children(func() {
+		if title != "" {
+			gui.Text(c, title).FontSize(fsCard).Bold().SingleLine()
+		}
+		if caption != "" {
+			gui.Text(c, caption).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+		}
+		gui.Spacer(c)
+		if actions != nil {
+			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(actions)
+		}
+	})
+}
+
+// panelFooter is the band across the bottom of a surface: supporting text on
+// the left, the surface's trailing actions on the right.
+func panelFooter(c *gui.Context, text string, actions func()) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(spS).
+		BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+		AlignItems(gui.Center).Children(func() {
+		if text != "" {
+			gui.Text(c, text).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+		}
+		gui.Spacer(c)
+		if actions != nil {
+			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(actions)
+		}
+	})
+}
+
+// panel is a surface with a titled header: the shape every page section takes.
 func panel(c *gui.Context, title string, fn func()) {
-	card(c, func() {
-		gui.Text(c, title).FontSize(fsCard).Bold()
-		gui.Divider(c)
-		fn()
+	surface(c, func() {
+		panelHeader(c, title, "", nil)
+		panelBody(c, fn)
 	})
 }
 
-// pill is a small status chip. It returns the chip so a caller can attach a
-// tooltip or an accessible label to it.
+// panelWith is panel with a header caption and header actions: the shape the
+// overview's cards and every list page's main surface use.
+func panelWith(c *gui.Context, title, caption string, actions func(), fn func()) {
+	surface(c, func() {
+		panelHeader(c, title, caption, actions)
+		panelBody(c, fn)
+	})
+}
+
+// dataRow is one full-bleed line of a panel's list: hairline separated, no
+// fill or corner of its own, so the enclosing surface supplies the boundary.
+// The last row's rule is the caller's to omit (see dataRowLast).
+func dataRow(c *gui.Context, fn func()) gui.Element {
+	t := c.Theme()
+	return gui.Row(c).FillWidth().Padding(rowPaddingV, cardPadding).
+		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
+		AlignItems(gui.Center).Gap(spM).Children(fn)
+}
+
+// dataRowLast is dataRow without the closing rule, for the last line of a list.
+func dataRowLast(c *gui.Context, fn func()) gui.Element {
+	return gui.Row(c).FillWidth().Padding(rowPaddingV, cardPadding).
+		AlignItems(gui.Center).Gap(spM).Children(fn)
+}
+
+// sectionKicker labels a group above its surface: small, letterspaced, upper
+// case, and quiet enough that it never competes with the content under it.
+func sectionKicker(c *gui.Context, text string) {
+	gui.Text(c, strings.ToUpper(text)).FontSize(fsMicro).TextColor(c.Theme().TextMuted).
+		LetterSpacing(0.8).SingleLine()
+}
+
+// sectionTitle labels a group inside a page.
+func sectionTitle(c *gui.Context, title string) {
+	gui.Text(c, title).FontSize(fsSection).Bold()
+}
+
+// fieldLabel is the name above a form control: a caption, not a paragraph.
+func fieldLabel(c *gui.Context, label string, hint string) {
+	t := c.Theme()
+	gui.Row(c).Gap(spXS).AlignItems(gui.Center).Children(func() {
+		gui.Text(c, label).FontSize(fsLabel).TextColor(textSecondary(t)).SingleLine()
+		if hint != "" {
+			hintIcon(c, label, hint)
+		}
+	})
+}
+
+// ---- status ----
+
+// pill is a status chip: a colored dot and its verdict. The dot is fixed —
+// color alone never carries a state, and the text always names it.
 func pill(c *gui.Context, text string, fg, bg gui.Color) gui.Element {
-	return gui.Row(c).Padding(3, 7).Radius(5).Background(bg).AlignItems(gui.Center).Children(func() {
-		gui.Text(c, text).FontSize(fsLabel).TextColor(fg).SingleLine()
+	return gui.Row(c).Padding(2, 7).Radius(4).Background(bg).Gap(5).
+		AlignItems(gui.Center).Children(func() {
+		gui.Box(c).Size(5, 5).Radius(3).Background(fg)
+		gui.Text(c, text).FontSize(fsMicro).TextColor(fg).SingleLine()
 	})
 }
 
-// infoIcon is the circled "i" that carries a field's description as a tooltip.
-// It is parsed once: the SVG is part of the program, not input.
-var infoIcon = sync.OnceValue(func() *gui.SVG {
-	return gui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.7" r="1" fill="currentColor"/></svg>`))
-})
+// tag is a quiet chip for something that is a label rather than a state: a
+// version, a count, a capability badge. No dot, no verdict color.
+func tag(c *gui.Context, text string, fg, bg gui.Color) gui.Element {
+	return gui.Row(c).Padding(2, 7).Radius(4).Background(bg).AlignItems(gui.Center).
+		Children(func() {
+			gui.Text(c, text).FontSize(fsMicro).TextColor(fg).SingleLine()
+		})
+}
 
-// hintIcon marks a description: the icon stays inline with the label, the text
-// shows as a tooltip on hover or focus. The label names it for readers and tests.
-func hintIcon(c *gui.Context, name, hint string) {
-	gui.Icon(c, infoIcon()).FontSize(11).TextColor(c.Theme().TextMuted).
-		Label(name + "说明").Tooltip(hint)
+// outlineTag is a tag with a hairline instead of a fill: the quietest chip in
+// the system, for a protocol name or a count that must not read as a state.
+func outlineTag(c *gui.Context, text string, fg gui.Color) gui.Element {
+	t := c.Theme()
+	return gui.Row(c).Padding(2, 7).Radius(4).Border(1, t.Border).AlignItems(gui.Center).
+		Children(func() {
+			gui.Text(c, text).FontSize(fsMicro).Font(monoFamily).TextColor(fg).SingleLine()
+		})
+}
+
+// statusBadge is the tone + label chip used across detail panels: a wash of
+// the tone behind the tone's own text, which is what makes a verdict readable
+// without a fill heavy enough to fight the surface.
+func statusBadge(c *gui.Context, tone gui.Color, label string) {
+	pill(c, label, tone, washTone(tone))
+}
+
+// pillTone colors a status chip: its semantic tone on normal surfaces, the
+// accent's text color on the accent-filled selected row.
+func pillTone(c *gui.Context, selected bool, tone gui.Color) (fg, bg gui.Color) {
+	t := c.Theme()
+	if selected {
+		return t.AccentText, t.AccentText.Alpha(0.18)
+	}
+	return tone, washTone(tone)
 }
 
 // statusPill colors a boolean state. On a selected table row the chip turns
@@ -65,6 +217,35 @@ func statusPill(c *gui.Context, enabled bool, onText, offText string, selected b
 	}
 	fg, bg := pillTone(c, selected, tone)
 	pill(c, text, fg, bg)
+}
+
+// statusDot is a readiness dot with its verdict as a tooltip: a list row keeps
+// the state without spending a chip's width.
+func statusDot(c *gui.Context, tone gui.Color, label string) {
+	gui.Box(c).Size(6, 6).Radius(3).Background(tone).Label(label).Tooltip(label)
+}
+
+// statusColor maps an HTTP status onto a theme color.
+func statusColor(c *gui.Context, status int64) gui.Color {
+	t := c.Theme()
+	switch {
+	case status >= 500:
+		return t.Danger
+	case status >= 400:
+		return t.Warning
+	case status >= 200 && status < 300:
+		return t.Success
+	default:
+		return t.TextMuted
+	}
+}
+
+// statusPillCode renders an HTTP status as its colored chip, the way the log
+// table and the dashboard's recent rows read at a glance.
+func statusPillCode(c *gui.Context, status int64, selected bool) {
+	tone := statusColor(c, status)
+	fg, bg := pillTone(c, selected, tone)
+	pill(c, fmt.Sprintf("%d", status), fg, bg)
 }
 
 // routableReasonLabel translates the service's English routability reasons into
@@ -108,21 +289,73 @@ func accessModePill(c *gui.Context, mode gateway.AccessMode, selected bool) {
 	t := c.Theme()
 	tone := t.TextMuted
 	if mode == gateway.AccessReverseProxy {
-		tone = t.Accent
+		tone = accentInk(t)
 	}
 	fg, bg := pillTone(c, selected, tone)
 	pill(c, accessModeLabel(mode), fg, bg)
 }
 
-// pillTone colors a status chip: its semantic tone on normal surfaces, white
-// on the accent-filled selected row.
-func pillTone(c *gui.Context, selected bool, tone gui.Color) (fg, bg gui.Color) {
+// infoChip is an informational chip in the info tone (流式, SSE): a mechanism,
+// not a verdict, so it does not borrow a semantic color.
+func infoChip(c *gui.Context, label string) {
 	t := c.Theme()
-	if selected {
-		return t.AccentText, t.AccentText.Alpha(0.18)
-	}
-	return tone, tone.Alpha(0.14)
+	tone := infoTone(t)
+	pill(c, label, tone, tone.Alpha(0.10))
 }
+
+// capChip is one adapter capability as a two-state chip: a check on the
+// supported tone, a dash on the muted one. The label always names it, so the
+// glyph only reinforces what the text already says.
+func capChip(c *gui.Context, on bool, label string) {
+	t := c.Theme()
+	tone := textFaint(t)
+	if on {
+		tone = t.Success
+	}
+	gui.Row(c).Padding(2, 7).Radius(4).Gap(4).AlignItems(gui.Center).
+		Background(t.SurfaceHover).Children(func() {
+		if on {
+			gui.Icon(c, iconCheck()).FontSize(10).TextColor(tone)
+		} else {
+			gui.Icon(c, iconClose()).FontSize(10).TextColor(textFaint(t))
+		}
+		gui.Text(c, label).FontSize(fsMicro).TextColor(tone).SingleLine()
+	})
+}
+
+// facetChip is one selectable facet of a filter row (模型页的能力、用量页的
+// 维度): the active one takes the accent wash and ink, the rest stay quiet.
+// Reports whether it was chosen this frame.
+func facetChip(c *gui.Context, label string, active bool) bool {
+	t := c.Theme()
+	chip := gui.Row(c).Padding(2, 8).Radius(5).AlignItems(gui.Center).
+		Cursor(gui.CursorPointer)
+	if active {
+		chip.Background(accentWash(t))
+	} else if chip.Hovered() {
+		chip.Background(t.SurfaceHover)
+	}
+	tone := t.TextMuted
+	if active {
+		tone = accentInk(t)
+	}
+	chip.Children(func() {
+		gui.Text(c, label).FontSize(fsLabel).TextColor(tone).SingleLine()
+	})
+	return chip.Clicked()
+}
+
+// countBadge is the small number beside a title: how much the surface holds.
+func countBadge(c *gui.Context, text string) {
+	t := c.Theme()
+	gui.Row(c).Padding(0, 6).Radius(4).Background(t.SurfaceHover).
+		AlignItems(gui.Center).Children(func() {
+		gui.Text(c, text).FontSize(fsMicro).Font(monoFamily).
+			TextColor(t.TextMuted).SingleLine()
+	})
+}
+
+// ---- rows and text ----
 
 // rowColors returns the primary and secondary text colors of a table row. The
 // selected row is filled with the accent color, so both turn to AccentText to
@@ -135,16 +368,73 @@ func rowColors(c *gui.Context, selected bool) (primary, secondary gui.Color) {
 	return t.Text, t.TextMuted
 }
 
-// rowActions is the compact dropdown trigger of a table's action column. The
-// menu is drawn as a window overlay, so it never changes the row's height.
+// rowActions is the compact menu trigger of a table's action column. The menu
+// is drawn as a window overlay, so it never changes the row's height.
 func rowActions(c *gui.Context, build func(m *gui.Menu)) {
-	gui.PopoverMenuButton(c, "更多", build).FontSize(fsBody).Padding(2, 8)
+	gui.PopoverMenuButton(c, "更多", build).FontSize(fsLabel).Padding(1, 6)
 }
+
+// infoRow is a label/value line in a detail panel. Long values truncate, so
+// the full text rides along as a tooltip.
+func (s *uiState) infoRow(c *gui.Context, label, value string) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Gap(spM).AlignItems(gui.Center).Children(func() {
+		gui.Text(c, label).FontSize(fsLabel).TextColor(t.TextMuted).Width(88).SingleLine()
+		gui.Text(c, value).FontSize(fsLabel).TextColor(textSecondary(t)).Grow(1).
+			SingleLine().Tooltip(value)
+	})
+}
+
+// infoRowAction is infoRow whose value can be copied.
+func (s *uiState) infoRowAction(c *gui.Context, label, value, action string) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Gap(spM).AlignItems(gui.Center).Children(func() {
+		gui.Text(c, label).FontSize(fsLabel).TextColor(t.TextMuted).Width(88).SingleLine()
+		gui.Text(c, value).FontSize(fsLabel).Font(monoFamily).TextColor(textSecondary(t)).
+			Grow(1).SingleLine().Tooltip(value)
+		if linkButton(c, action).Clicked() {
+			c.WriteClipboard(value)
+			s.flash("已复制到剪贴板", false)
+		}
+	})
+}
+
+// detailField is a label above its value: the pairing a detail panel repeats
+// for identity, prices and timings.
+func detailField(c *gui.Context, label, value string) {
+	t := c.Theme()
+	gui.Column(c).Grow(1).Gap(2).Children(func() {
+		sectionKicker(c, label)
+		gui.Text(c, value).FontSize(fsBody).TextColor(textSecondary(t)).SingleLine().
+			Tooltip(value)
+	})
+}
+
+// linkButton is a quiet in-page link: accent ink with a chevron. The text
+// itself is the accessible name, so the chevron stays unlabeled.
+func linkButton(c *gui.Context, label string) gui.Element {
+	t := c.Theme()
+	b := gui.Row(c).Gap(2).AlignItems(gui.Center).Padding(1, 4).Radius(4).
+		Cursor(gui.CursorPointer)
+	b.Children(func() {
+		gui.Text(c, label).FontSize(fsLabel).TextColor(accentInk(t)).SingleLine()
+		gui.Icon(c, iconChevronRight()).FontSize(11).TextColor(accentInk(t))
+	})
+	return b
+}
+
+// ghostButton is a button with no face until hovered: the trailing action of a
+// card header, where a filled control would out-shout the content.
+func ghostButton(c *gui.Context, label string) gui.Element {
+	return gui.Button(c, label).FontSize(fsLabel).Padding(1, 8)
+}
+
+// ---- buttons with a glyph ----
 
 // buttonIcon sizes the leading glyph of a button: one step above its label.
 // The icon inherits the button's text color, so it follows hover and primary.
 func buttonIcon(c *gui.Context, svg *gui.SVG) {
-	gui.Icon(c, svg).FontSize(13)
+	gui.Icon(c, svg).FontSize(fsBody)
 }
 
 // iconButton is a button whose label leads with an icon. The empty label plus
@@ -169,26 +459,28 @@ func primaryIconButton(c *gui.Context, svg *gui.SVG, label string) gui.Element {
 // button for the one action that names what it removes.
 func dangerIconButton(c *gui.Context, svg *gui.SVG, label string) gui.Element {
 	t := c.Theme()
-	b := gui.Button(c, "").TextColor(t.Danger).Children(func() {
+	return gui.Button(c, "").TextColor(t.Danger).Children(func() {
 		buttonIcon(c, svg)
 		gui.Text(c, label).SingleLine()
 	})
-	return b
 }
 
-// legendDot labels one series of a chart: a tone swatch plus its name.
-func legendDot(c *gui.Context, tone gui.Color, label string) {
-	t := c.Theme()
-	gui.Row(c).Gap(spXS).AlignItems(gui.Center).Children(func() {
-		gui.Box(c).Size(8, 8).Radius(2).Background(tone.Alpha(0.7))
-		gui.Text(c, label).FontSize(fsLabel).TextColor(t.TextMuted)
+// glyphButton is an icon-only control: no label in the layout, named for
+// assistive technology and explained on rest.
+func glyphButton(c *gui.Context, svg *gui.SVG, name, tip string) gui.Element {
+	b := gui.Button(c, "").Padding(1, 5)
+	b.Children(func() {
+		gui.Icon(c, svg).FontSize(fsBody).TextColor(c.Theme().TextMuted)
 	})
+	return b.Label(name).Tooltip(tip)
 }
 
-// kpiCell is one reading of the dashboard's instrument strip. Unit renders one
-// step smaller after the numeral (M, %, $); Delta is the compare line under the
-// value, colored good (success), bad (danger) or neutral when there is no
-// verdict to give; Hint carries the口径.
+// ---- instruments ----
+
+// kpiCell is one reading of an instrument band. Unit renders one step smaller
+// after the numeral (M, %, $); Delta is the compare line under the value,
+// colored good (success), bad (danger) or neutral when there is no verdict to
+// give; Hint carries the口径.
 type kpiCell struct {
 	Label        string
 	Value        string
@@ -199,87 +491,87 @@ type kpiCell struct {
 	Hint         string
 }
 
-// kpiStrip is the single-band replacement for a row of equal stat cards: one
-// surface, five readings, hairline separators. The numbers carry the weight
-// (monospaced so digits align); the labels and units stay small and quiet.
-// Wide windows lay the readings side by side; narrow ones wrap them, three
-// then two, so a 768 window reads the same instrument without a scrollbar.
+// kpiStrip is the instrument band: the readings on one surface, hairline
+// rules between them. The numbers carry the weight (monospaced so digits
+// align); the labels and units stay small and quiet. Wide windows lay the
+// readings side by side; narrow ones wrap them into rows of at most three,
+// balanced so no row is left holding a single stretched cell — five readings
+// read 3+2, four read 2+2, six read 3+3.
 func kpiStrip(c *gui.Context, cells []kpiCell) {
 	t := c.Theme()
+	if len(cells) == 0 {
+		return
+	}
 	wide := true
 	if w, _ := c.Size(); w < 1000 {
 		wide = false
 	}
-	if wide {
-		row := gui.Row(c).FillWidth().Radius(12).Border(1, t.Border).
-			Background(t.Surface).AlignItems(gui.Stretch)
-		row.Children(func() {
-			for i, cell := range cells {
-				if i > 0 {
-					gui.Box(c).Width(1).Height(76).Background(t.Border)
-				}
-				kpiCellView(c, cell)
+	band := func(batch []kpiCell) {
+		// The surface is the rule: a border-colored ground with a 1px gap
+		// shows exactly the hairlines between the cells.
+		gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(1).
+			Background(t.Border).Radius(cardRadius).Clip().
+			Border(1, t.Border).Children(func() {
+			for _, cell := range batch {
+				kpiCard(c, cell)
 			}
 		})
+	}
+	if wide {
+		band(cells)
 		return
 	}
-	// Narrow: the same five readings wrapped on a grid, hairlines only inside
-	// each reading (the grid gaps carry the separation).
-	gui.Column(c).FillWidth().Radius(12).Border(1, t.Border).
-		Background(t.Surface).Children(func() {
-		for start := 0; start < len(cells); start += 3 {
-			end := start + 3
-			if end > len(cells) {
-				end = len(cells)
-			}
-			if start > 0 {
-				gui.Divider(c)
-			}
-			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Children(func() {
-				for i := start; i < end; i++ {
-					if i > start {
-						gui.Box(c).Width(1).Background(t.Border)
-					}
-					kpiCellView(c, cells[i])
-				}
-			})
+	// Rows are as even as three cells allow: ceil(n/rows) per row, at most
+	// three, so 5 → 3+2 and 4 → 2+2 rather than 3+1.
+	rows := (len(cells) + 2) / 3
+	perRow := (len(cells) + rows - 1) / rows
+	if perRow > 3 {
+		perRow = 3
+	}
+	for start := 0; start < len(cells); start += perRow {
+		end := start + perRow
+		if end > len(cells) {
+			end = len(cells)
 		}
+		band(cells[start:end])
+	}
+}
+
+// kpiCard is one reading's own face inside the band.
+func kpiCard(c *gui.Context, cell kpiCell) {
+	t := c.Theme()
+	gui.Column(c).Grow(1).Padding(11, spL).Gap(3).Background(t.Surface).
+		MinHeight(78).Children(func() {
+		kpiCellView(c, cell)
 	})
 }
 
 // kpiCellView draws one reading: quiet label, the number, then its compare line.
 func kpiCellView(c *gui.Context, cell kpiCell) {
 	t := c.Theme()
-	gui.Column(c).Grow(1).Padding(spL).Gap(2).Children(func() {
-		gui.Text(c, cell.Label).FontSize(fsLabel).TextColor(t.TextMuted).LetterSpacing(0.4).SingleLine()
-		gui.Row(c).Gap(3).AlignItems(gui.Baseline).Children(func() {
-			gui.Text(c, cell.Value).FontSize(fsKPI).Bold().Font(monoFamily).SingleLine()
-			if cell.Unit != "" {
-				gui.Text(c, cell.Unit).FontSize(fsBody).TextColor(t.TextMuted)
-			}
-		})
-		if cell.Delta != "" {
-			// A compare line is a verdict: good reads success, bad reads
-			// danger, no-verdict reads muted — matching the design's ↗/↓
-			// language without coloring absence as failure.
-			tone := t.Danger
-			if cell.DeltaNeutral {
-				tone = t.TextMuted
-			} else if cell.DeltaGood {
-				tone = t.Success
-			}
-			gui.Row(c).Gap(3).AlignItems(gui.Center).Children(func() {
-				gui.Text(c, cell.Delta).FontSize(fsLabel).TextColor(tone)
-				if cell.Hint != "" {
-					gui.Text(c, cell.Hint).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
-				}
-			})
-			return
-		}
-		if cell.Hint != "" {
-			gui.Text(c, cell.Hint).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+	gui.Text(c, cell.Label).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+	gui.Row(c).Gap(2).AlignItems(gui.Baseline).Children(func() {
+		gui.Text(c, cell.Value).FontSize(fsKPI).Bold().Font(monoFamily).SingleLine()
+		if cell.Unit != "" {
+			gui.Text(c, cell.Unit).FontSize(fsLabel).TextColor(t.TextMuted)
 		}
 	})
+	if cell.Delta != "" {
+		// A compare line is a verdict: good reads success, bad reads danger,
+		// no-verdict reads muted — matching the ↗/↓ language without coloring
+		// absence as failure.
+		tone := t.Danger
+		if cell.DeltaNeutral {
+			tone = t.TextMuted
+		} else if cell.DeltaGood {
+			tone = t.Success
+		}
+		gui.Text(c, cell.Delta).FontSize(fsMicro).TextColor(tone).SingleLine()
+		return
+	}
+	if cell.Hint != "" {
+		gui.Text(c, cell.Hint).FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
+	}
 }
 
 // meter is a hairline water-level bar: one reading of how much of a pool is in
@@ -292,26 +584,36 @@ func meter(c *gui.Context, used, total, width float64) {
 	t := c.Theme()
 	ratio := used / total
 	fill := t.Accent
-	if ratio >= 1 {
+	if ratio > 1 {
 		fill = t.Warning
 	}
-	gui.Box(c).Width(float32(width)).Height(4).Radius(2).Background(t.Border).Children(func() {
-		w := ratio
-		if w > 1 {
-			w = 1
-		}
-		if w <= 0 {
-			return
-		}
-		gui.Box(c).Width(float32(w * width)).Height(4).Radius(2).Background(fill)
-	})
+	gui.Box(c).Width(float32(width)).Height(3).Radius(2).Background(t.Border).
+		Children(func() {
+			w := ratio
+			if w > 1 {
+				w = 1
+			}
+			if w <= 0 {
+				return
+			}
+			gui.Box(c).Width(float32(w * width)).Height(3).Radius(2).Background(fill)
+		})
 }
 
 // meterRow is a labelled meter cell used in list rows: caption + bar.
 func meterRow(c *gui.Context, caption string, used, total int64) {
 	gui.Column(c).Width(96).Gap(3).Children(func() {
-		gui.Text(c, caption).FontSize(fsLabel).TextColor(c.Theme().TextMuted).SingleLine()
+		gui.Text(c, caption).FontSize(fsMicro).TextColor(c.Theme().TextMuted).SingleLine()
 		meter(c, float64(used), float64(total), 96)
+	})
+}
+
+// legendDot labels one series of a chart: a tone swatch plus its name.
+func legendDot(c *gui.Context, tone gui.Color, label string) {
+	t := c.Theme()
+	gui.Row(c).Gap(5).AlignItems(gui.Center).Children(func() {
+		gui.Box(c).Size(7, 7).Radius(2).Background(tone)
+		gui.Text(c, label).FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
 	})
 }
 
@@ -319,9 +621,10 @@ func meterRow(c *gui.Context, caption string, used, total int64) {
 // the kind, so Command Code reads CC and OpenAI reads OA at a glance.
 func avatarBadge(c *gui.Context, kind string) {
 	t := c.Theme()
-	gui.Box(c).Size(28, 28).Radius(7).Center().
-		Background(t.Accent.Alpha(0.12)).Children(func() {
-		gui.Text(c, kindInitials(kind)).FontSize(fsLabel).Bold().TextColor(t.Accent)
+	gui.Box(c).Size(28, 28).Radius(6).Center().Background(t.SurfaceHover).
+		Border(1, t.Border).Children(func() {
+		gui.Text(c, kindInitials(kind)).FontSize(fsMicro).Bold().
+			TextColor(textSecondary(t))
 	})
 }
 
@@ -355,66 +658,27 @@ func kindInitials(kind string) string {
 	return b.String()
 }
 
-// capChip is one adapter capability as a two-state chip: check icon on the
-// supported tone, x icon muted when the adapter does not have it.
-func capChip(c *gui.Context, on bool, label string) {
-	t := c.Theme()
-	tone := t.TextMuted
-	if on {
-		tone = t.Success
-	}
-	gui.Row(c).Padding(4, 8).Radius(5).Gap(5).AlignItems(gui.Center).
-		Background(tone.Alpha(0.10)).Children(func() {
-		if on {
-			gui.Icon(c, iconCheck()).FontSize(11).TextColor(tone)
-		} else {
-			gui.Icon(c, iconClose()).FontSize(11).TextColor(t.TextMuted)
-		}
-		gui.Text(c, label).FontSize(fsLabel).TextColor(tone)
+// ---- feedback ----
+
+// noticeLine is a tone-tinted inline message: the page's load error, a form's
+// field error, a section's caveat. It sits where the condition applies, so a
+// failure never has to be reconstructed from a log.
+func noticeLine(c *gui.Context, tone gui.Color, text string) {
+	gui.Row(c).FillWidth().Padding(8, spM).Radius(6).Gap(spS).
+		Background(washTone(tone)).Border(1, tone.Alpha(0.28)).
+		AlignItems(gui.Center).Children(func() {
+		gui.Text(c, text).FontSize(fsLabel).TextColor(tone).LineHeight(1.4)
 	})
 }
 
-// infoChip is an informational chip in the info tone (流式, SSE).
-func infoChip(c *gui.Context, label string) {
-	t := c.Theme()
-	tone := infoTone(t)
-	pill(c, label, tone, tone.Alpha(0.12))
-}
-
-// facetChip is one selectable facet of a filter row (模型页的能力、用量页的
-// 维度): the active one tints accent, the rest stay quiet. Reports whether it
-// was chosen this frame.
-func facetChip(c *gui.Context, label string, active bool) bool {
-	t := c.Theme()
-	chip := gui.Row(c).Padding(3, 9).Radius(5).AlignItems(gui.Center).
-		Cursor(gui.CursorPointer)
-	if active {
-		chip.Background(t.Accent.Alpha(0.12))
-	} else {
-		chip.Background(t.TextMuted.Alpha(0.06))
-	}
-	tone := t.TextMuted
-	if active {
-		tone = t.Accent
-	}
-	chip.Children(func() {
-		gui.Text(c, label).FontSize(fsLabel).TextColor(tone)
-	})
-	return chip.Clicked()
-}
-
-// statTile is one headline number.
-func statTile(c *gui.Context, label, value, hint string, tone gui.Color) {
-	t := c.Theme()
-	card(c, func() {
-		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Box(c).Size(8, 8).Radius(4).Background(tone)
-			gui.Text(c, label).FontSize(fsBody).TextColor(t.TextMuted).SingleLine()
-		})
-		gui.Text(c, value).FontSize(22).Bold().SingleLine()
-		if hint != "" {
-			gui.Text(c, hint).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
-		}
+// warnLine is noticeLine with a leading glyph, for a caveat that must not be
+// skimmed past.
+func warnLine(c *gui.Context, tone gui.Color, text string) {
+	gui.Row(c).FillWidth().Padding(8, spM).Radius(6).Gap(spS).
+		Background(washTone(tone)).Border(1, tone.Alpha(0.28)).
+		AlignItems(gui.Center).Children(func() {
+		gui.Icon(c, iconWarning()).FontSize(fsLabel).TextColor(tone).Label("提示")
+		gui.Text(c, text).FontSize(fsLabel).TextColor(tone).LineHeight(1.4)
 	})
 }
 
@@ -423,11 +687,7 @@ func (s *uiState) errorLine(c *gui.Context) {
 	if s.pageErr == "" {
 		return
 	}
-	t := c.Theme()
-	gui.Row(c).FillWidth().Padding(8, 12).Radius(8).Gap(spS).AlignItems(gui.Center).
-		Background(t.Danger.Alpha(0.1)).Children(func() {
-		gui.Text(c, "加载失败: "+s.pageErr).FontSize(fsBody).TextColor(t.Danger)
-	})
+	noticeLine(c, c.Theme().Danger, "加载失败: "+s.pageErr)
 }
 
 // toastViewport drains the state's pending toasts into the window's toast
@@ -451,16 +711,17 @@ func (s *uiState) toastViewport(c *gui.Context) {
 			if toast.Type == "error" {
 				tone, kind = t.Danger, "失败"
 			}
-			parts.Root.Row().Gap(spS).AlignItems(gui.Center).Padding(10, spM).
-				Radius(10).Background(t.Surface).Border(1, tone)
+			parts.Root.Row().Gap(spS).AlignItems(gui.Center).Padding(9, spM).
+				Radius(cardRadius).Background(t.Surface).Border(1, t.Border).
+				Shadow(0, 6, 22, -6, gui.RGBA(16, 24, 40, 0.18))
 			parts.Root.Children(func() {
 				kindIcon := iconCheck()
 				if toast.Type == "error" {
 					kindIcon = iconWarning()
 				}
-				gui.Icon(c, kindIcon).FontSize(13).TextColor(tone).Label(kind)
+				gui.Icon(c, kindIcon).FontSize(fsBody).TextColor(tone).Label(kind)
 				gui.Column(c).Gap(1).Children(func() {
-					gui.Text(c, toast.Title).FontSize(fsBody).TextColor(t.Text)
+					gui.Text(c, toast.Title).FontSize(fsBody).TextColor(t.Text).LineHeight(1.35)
 					if toast.Description != "" {
 						gui.Text(c, toast.Description).FontSize(fsLabel).
 							TextColor(t.TextMuted)
@@ -468,20 +729,22 @@ func (s *uiState) toastViewport(c *gui.Context) {
 				})
 				close := parts.CloseButton()
 				close.Label("关闭提示").Children(func() {
-					gui.Icon(c, iconClose()).FontSize(13).TextColor(t.TextMuted)
+					gui.Icon(c, iconClose()).FontSize(fsLabel).TextColor(t.TextMuted)
 				})
 			})
 		}
 	})
 }
 
+// ---- empty states ----
+
 // emptyState tells the user what to do next, not just that there is nothing.
 func emptyState(c *gui.Context, message, hint string) {
 	t := c.Theme()
-	gui.Column(c).Padding(spL, 0).Gap(spXS).Children(func() {
-		gui.Text(c, message).FontSize(12).TextColor(t.TextMuted)
+	gui.Column(c).FillWidth().Gap(spXS).Children(func() {
+		gui.Text(c, message).FontSize(fsBody).TextColor(textSecondary(t)).LineHeight(1.45)
 		if hint != "" {
-			gui.Text(c, hint).FontSize(fsBody).TextColor(t.TextMuted)
+			gui.Text(c, hint).FontSize(fsLabel).TextColor(t.TextMuted).LineHeight(1.45)
 		}
 	})
 }
@@ -495,24 +758,54 @@ func emptyStateAction(c *gui.Context, message, hint string, actions func()) {
 	}
 }
 
+// emptyPanel is the empty state of a whole surface: a dashed plate, a quiet
+// glyph, the reason, and the action that fills it — centred, because there is
+// nothing else in the surface to align with.
+func emptyPanel(c *gui.Context, glyph *gui.SVG, message, hint string, actions func()) {
+	t := c.Theme()
+	gui.Column(c).FillWidth().Padding(28, cardPadding).Gap(spS).
+		AlignItems(gui.Center).Justify(gui.Center).Radius(6).
+		BorderStyle(gui.BorderDashed).Border(1, t.Border).Children(func() {
+		if glyph != nil {
+			gui.Box(c).Size(34, 34).Radius(8).Center().
+				Background(t.SurfaceHover).Children(func() {
+				gui.Icon(c, glyph).FontSize(spL).TextColor(t.TextMuted)
+			})
+		}
+		gui.Text(c, message).FontSize(fsBody).Bold().TextColor(t.Text).SingleLine()
+		if hint != "" {
+			gui.Text(c, hint).FontSize(fsLabel).TextColor(t.TextMuted).LineHeight(1.45)
+		}
+		if actions != nil {
+			gui.Row(c).Gap(spS).Padding(spXS, 0).Children(actions)
+		}
+	})
+}
+
 // dashedAction is the trailing "add one more" tile: a dashed hairline box whose
 // whole face is the action. The text is the accessible name; the plus glyph
 // stays unlabeled beside it.
 func dashedAction(c *gui.Context, label, sub string, fn func()) {
 	t := c.Theme()
-	tile := gui.Column(c).FillWidth().Height(96).Center().Gap(3).
-		Radius(12).Border(1, t.Border).Cursor(gui.CursorPointer)
+	tile := gui.Column(c).FillWidth().Height(92).Center().Gap(2).
+		Radius(cardRadius).BorderStyle(gui.BorderDashed).Border(1, t.Border).
+		Cursor(gui.CursorPointer)
 	tile.Children(func() {
-		gui.Icon(c, iconPlus()).FontSize(15).TextColor(t.Accent)
-		gui.Text(c, label).FontSize(fsBody).TextColor(t.Accent)
+		gui.Icon(c, iconPlus()).FontSize(fsBody).TextColor(accentInk(t))
+		gui.Text(c, label).FontSize(fsBody).TextColor(accentInk(t))
 		if sub != "" {
-			gui.Text(c, sub).FontSize(fsLabel).TextColor(t.TextMuted)
+			gui.Text(c, sub).FontSize(fsMicro).TextColor(t.TextMuted)
 		}
 	})
+	if tile.Hovered() {
+		tile.Background(t.SurfaceHover)
+	}
 	if tile.Clicked() {
 		fn()
 	}
 }
+
+// ---- navigation chrome ----
 
 // pager is a pagination strip: first and prev, the page indicator, next and
 // last. The buttons disable at the bounds; onMove receives the 1-based target
@@ -521,7 +814,7 @@ func dashedAction(c *gui.Context, label, sub string, fn func()) {
 func pager(c *gui.Context, page, pages int, hint string, trailing func(), onMove func(int)) {
 	t := c.Theme()
 	move := func(label string, target int, disabled bool) {
-		b := gui.Button(c, label).FontSize(fsBody).Padding(2, 10)
+		b := gui.Button(c, label).FontSize(fsLabel).Padding(1, 8)
 		if disabled {
 			b.Disabled(true)
 		}
@@ -529,11 +822,11 @@ func pager(c *gui.Context, page, pages int, hint string, trailing func(), onMove
 			onMove(target)
 		}
 	}
-	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+	gui.Row(c).FillWidth().Gap(6).AlignItems(gui.Center).Children(func() {
 		move("首页", 1, page <= 1)
 		move("上一页", page-1, page <= 1)
 		gui.Text(c, fmt.Sprintf("第 %d / %d 页", page, pages)).
-			FontSize(fsBody).TextColor(t.TextMuted).Font(monoFamily).SingleLine()
+			FontSize(fsLabel).TextColor(textSecondary(t)).Font(monoFamily).SingleLine()
 		move("下一页", page+1, page >= pages)
 		move("末页", pages, page >= pages)
 		gui.Spacer(c)
@@ -541,45 +834,57 @@ func pager(c *gui.Context, page, pages int, hint string, trailing func(), onMove
 			trailing()
 		}
 		if hint != "" {
-			gui.Text(c, hint).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+			gui.Text(c, hint).FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
 		}
 	})
 }
 
-// sectionTitle labels a group inside a page.
-func sectionTitle(c *gui.Context, title string) {
-	gui.Text(c, title).FontSize(fsCard).Bold()
-}
+// ---- dialogs ----
 
-// fmtInt renders an integer with thousands separators.
-
-// fmtMoney renders a cost with enough precision for small amounts.
-
-// fmtDuration renders a millisecond duration compactly.
-
-// fmtTokens renders a token count compactly.
-
-// statusColor maps an HTTP status onto a theme color.
-func statusColor(c *gui.Context, status int64) gui.Color {
+// dialogHeader is the standard head of a modal sheet: the title, an optional
+// one-line explanation, and the sheet's close affordance.
+func dialogHeader(c *gui.Context, title, subtitle string) {
 	t := c.Theme()
-	switch {
-	case status >= 500:
-		return t.Danger
-	case status >= 400:
-		return t.Warning
-	case status >= 200 && status < 300:
-		return t.Success
-	default:
-		return t.TextMuted
+	gui.Column(c).FillWidth().Gap(3).Children(func() {
+		gui.Text(c, title).FontSize(fsSection).Bold().SingleLine()
+		if subtitle != "" {
+			gui.Text(c, subtitle).FontSize(fsLabel).TextColor(t.TextMuted).
+				LineHeight(1.45)
+		}
+	})
+}
+
+// dialogFooter is the action row of a modal sheet: a hairline above it, the
+// cancel and the one primary move at the end.
+func dialogFooter(c *gui.Context, fn func()) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Padding(spM, 0, 0, 0).Gap(spS).
+		BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+		Justify(gui.End).AlignItems(gui.Center).Children(fn)
+}
+
+// ---- small helpers ----
+
+// hintIcon marks a description: the icon stays inline with the label, the text
+// shows as a tooltip on hover or focus. The label names it for readers and tests.
+var infoIcon = sync.OnceValue(func() *gui.SVG {
+	return gui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.2v3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.7" r="1" fill="currentColor"/></svg>`))
+})
+
+func hintIcon(c *gui.Context, name, hint string) {
+	gui.Icon(c, infoIcon()).FontSize(11).TextColor(textFaint(c.Theme())).
+		Label(name + "说明").Tooltip(hint)
+}
+
+// truncate shortens a string to n runes, for a caption that must stay on one
+// line in a fixed column.
+func truncate(text string, n int) string {
+	runes := []rune(text)
+	if len(runes) <= n {
+		return text
 	}
+	if n <= 1 {
+		return string(runes[:n])
+	}
+	return string(runes[:n-1]) + "…"
 }
-
-// statusPillCode renders an HTTP status as its colored chip, the way the log
-// table and the dashboard's recent rows read at a glance.
-func statusPillCode(c *gui.Context, status int64, selected bool) {
-	tone := statusColor(c, status)
-	fg, bg := pillTone(c, selected, tone)
-	pill(c, fmt.Sprintf("%d", status), fg, bg)
-}
-
-// mask renders a secret the way the store does, for display only.
