@@ -47,10 +47,19 @@ if ($Plain) {
 } else {
     Write-Host "  AdaPrune.exe (mygo build: icon, manifest, version)" -ForegroundColor DarkGray
     # The mygo CLI reads mygo.json for the name, the icon and the entry point.
+    # It has no -Version flag of its own, so the module's build identity is
+    # linked through MYGO_LDFLAGS: mygo appends that after its own -ldflags,
+    # which is what lets it win without changing how mygo builds.
     # Not $args: PowerShell reserves that name for the script arguments.
-    $mygoArgs = @("tool", "mygo", "build", "-platform", "windows/$Arch", "-skip-installer")
-    & go @mygoArgs
-    if ($LASTEXITCODE -ne 0) { throw "mygo build failed ($LASTEXITCODE)" }
+    $previousLdflags = $env:MYGO_LDFLAGS
+    $env:MYGO_LDFLAGS = $ldbase
+    try {
+        $mygoArgs = @("tool", "mygo", "build", "-platform", "windows/$Arch", "-skip-installer")
+        & go @mygoArgs
+        if ($LASTEXITCODE -ne 0) { throw "mygo build failed ($LASTEXITCODE)" }
+    } finally {
+        $env:MYGO_LDFLAGS = $previousLdflags
+    }
     New-Item -ItemType Directory -Force $out | Out-Null
 }
 
@@ -89,3 +98,13 @@ if (Test-Path $server) {
     Write-Host ("  {0:N1} MB - headless" -f ((Get-Item $server).Length / 1MB))
 }
 if ($subsystem -eq 3) { throw "the desktop executable still opens a console window" }
+
+# The binaries are the ones asked for only if they carry the identity built
+# here. mygo stamps its own version from mygo.json into its metadata, so the
+# module's ldflags are what prove the link actually took.
+$stamped = [System.Text.Encoding]::ASCII.GetString(
+    [System.IO.File]::ReadAllBytes($exe)).Contains("$Version`0")
+if (-not $stamped) {
+    Write-Warning "AdaPrune.exe does not appear to carry version $Version"
+}
+Write-Host ("  version: {0} ({1})" -f $Version, $commit)

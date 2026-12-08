@@ -5,6 +5,11 @@
 # every platform: CRLF working copies make gofmt report every file.
 *.go text eol=lf
 
+# Batch files are read by cmd.exe, whose parser and `goto` misbehave on bare
+# LF: check them out as CRLF wherever the clone happens.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
 # Goldens are compared byte for byte (key order, spacing and line endings are
 # all significant), so git must never rewrite their bytes on checkout. This
 # must come after `* text=auto`: the last matching pattern wins.
