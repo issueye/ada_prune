@@ -7,6 +7,7 @@ import (
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/learningdog1/ada_prune/internal/admin"
 )
@@ -15,19 +16,65 @@ import (
 // left, a transcript and a composer on the right. The picker makes the
 // gateway's provider → model hierarchy explicit; the transcript reads in a
 // centred 760px column, the way a chat app keeps long answers scannable.
+//
+// The two sides are a split, not a fixed rail: a long provider/model id is
+// worth a wider picker, and a narrow window is worth the picker folded away.
+// The divider resizes the picker; the collapse toggle in the chat header folds
+// it entirely when the transcript needs the room.
 func (s *uiState) chatPage(c *gui.Context) {
-	width := float32(276)
-	if w, _ := c.Size(); w < 1120 {
-		width = 248
-	}
 	gui.Column(c).Grow(1).FillWidth().Padding(spL, spXL, spXL, spXL).Gap(spM).
 		Children(func() {
 			s.errorLine(c)
-			gui.Row(c).Grow(1).FillWidth().AlignItems(gui.Stretch).Children(func() {
-				s.chatPicker(c, width)
+			if !s.chatPickerVisible(c) {
 				s.chatColumn(c)
-			})
+				return
+			}
+			// A gutter either side of the divider keeps the splitter's own
+			// hairline from reading as a second border on the picker card.
+			gui.Split(c, &s.chatPickerWidth,
+				func() {
+					gui.Column(c).FillHeight().Padding(0, spM, 0, 0).Children(func() {
+						s.chatPicker(c)
+					})
+				},
+				func() {
+					gui.Column(c).FillHeight().Padding(0, 0, 0, spM).Children(func() {
+						s.chatColumn(c)
+					})
+				},
+			).Grow(1).FillWidth()
 		})
+}
+
+// chatPickerVisible reports whether the model tree is on screen. An explicit
+// fold or unfold wins; otherwise a narrow window folds the picker away, because
+// below a thousand DIPs the transcript needs the width more than the tree does.
+func (s *uiState) chatPickerVisible(c *gui.Context) bool {
+	if s.chatPickerPinned {
+		return !s.chatPickerHidden
+	}
+	width, _ := c.Size()
+	return width >= 1000
+}
+
+// setChatPickerVisible records the operator's fold choice, which survives a
+// later resize in either direction.
+func (s *uiState) setChatPickerVisible(shown bool) {
+	s.chatPickerPinned = true
+	s.chatPickerHidden = !shown
+}
+
+// chatCompact reports whether the chat column is narrow enough to drop its
+// secondary context (the model id, the keyboard hint, the provider name). The
+// window width alone is a poor proxy: an open picker takes ~300 DIPs, so a
+// 1200-wide window can leave the transcript less room than a 1000-wide one
+// whose picker folded away.
+func (s *uiState) chatCompact(c *gui.Context) bool {
+	width, _ := c.Size()
+	if s.chatPickerVisible(c) {
+		return width < 1250
+	}
+	return width < 1000
 }
 
 // chatPicker is the left column: a search box, every provider as a collapsible
@@ -41,14 +88,14 @@ func (s *uiState) chatPage(c *gui.Context) {
 // follows the visible rows, so folding the provider that owns the chosen model
 // changes the choice to the provider. The model choice here must survive
 // folding, so the two levels are built from rows and a collapse set.
-func (s *uiState) chatPicker(c *gui.Context, width float32) {
-	surfaceWidth(c, width, func() {
+func (s *uiState) chatPicker(c *gui.Context) {
+	surfaceFill(c, func() {
 		panelHeader(c, "供应商与模型", "", func() {
 			countBadge(c, fmt.Sprintf("%d", len(s.models)))
 		})
 		gui.Box(c).FillWidth().Padding(spS, spM).Children(func() {
-			gui.TextInput(c, &s.chatQuery).FillWidth().Placeholder("搜索模型或供应商").
-				Label("搜索模型或供应商").FontSize(fsBody)
+			gui.SearchField(c, &s.chatQuery).FillWidth().
+				Placeholder("搜索模型或供应商").Label("搜索模型或供应商")
 		})
 		gui.Divider(c)
 
@@ -229,6 +276,7 @@ func (s *uiState) chatColumn(c *gui.Context) {
 	gui.Column(c).Grow(1).FillHeight().Gap(spS).Children(func() {
 		s.chatHead(c)
 		s.chatTranscript(c)
+		s.chatJumpToLatest(c)
 		s.chatComposer(c)
 	})
 }
@@ -239,9 +287,17 @@ func (s *uiState) chatColumn(c *gui.Context) {
 // them would push the toggles off the row.
 func (s *uiState) chatHead(c *gui.Context) {
 	t := c.Theme()
-	width, _ := c.Size()
-	compact := width < 1000
+	compact := s.chatCompact(c)
 	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Padding(0, 2).Children(func() {
+		if s.chatPickerVisible(c) {
+			if glyphButton(c, iconChevronLeft(), "收起模型选择器", "收起模型选择器").Clicked() {
+				s.setChatPickerVisible(false)
+			}
+		} else if iconButton(c, iconChevronRight(), "选择模型").FontSize(fsLabel).
+			Padding(1, 6).Clicked() {
+			// The way back has to be visible: the picker's own header is gone.
+			s.setChatPickerVisible(true)
+		}
 		if !compact {
 			gui.Text(c, "会话").FontSize(fsCard).Bold().SingleLine()
 		}
@@ -250,8 +306,10 @@ func (s *uiState) chatHead(c *gui.Context) {
 		}
 		if m := s.chatSelectedModel(); m != nil && !compact {
 			gui.Text(c, "·").FontSize(fsLabel).TextColor(t.TextMuted)
+			// The id is context, not a control: cap it so a long
+			// provider-namespaced name cannot squeeze the toggles beside it.
 			gui.Text(c, m.PublicName).FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).
-				SingleLine().Tooltip(m.PublicName)
+				MaxWidth(220).SingleLine().Tooltip(m.PublicName)
 		}
 		if s.chatSending {
 			gui.Spinner(c)
@@ -270,7 +328,10 @@ func (s *uiState) chatHead(c *gui.Context) {
 		if toggle.Changed() {
 			s.chatStreamOn = stream
 		}
-		if !compact {
+		// While a turn runs the head already carries a spinner and the
+		// waiting label; the keyboard hint yields that room rather than
+		// squeezing the controls into ellipses.
+		if !compact && !s.chatSending {
 			gui.Text(c, "Enter 发送 · Shift+Enter 换行").FontSize(fsLabel).
 				TextColor(t.TextMuted).SingleLine()
 		}
@@ -313,6 +374,21 @@ func (s *uiState) chatTranscript(c *gui.Context) {
 			s.chatMessageRow(c, i, s.chatMessages[i])
 		}
 	}).Grow(1).FillWidth().Padding(spS, spL, spS, spL).Gap(spM).Justify(gui.End)
+}
+
+// chatJumpToLatest appears only while the reader is away from the end: a long
+// answer should never trap the operator above the newest turn, and scrolling
+// back restores the list's own follow behaviour.
+func (s *uiState) chatJumpToLatest(c *gui.Context) {
+	if len(s.chatMessages) == 0 || s.chatList.AtEnd() {
+		return
+	}
+	gui.Row(c).FillWidth().Justify(gui.Center).Children(func() {
+		if iconButton(c, iconChevronDown(), "回到最新").FontSize(fsLabel).
+			Padding(1, 8).Clicked() {
+			s.chatList.ScrollToEnd()
+		}
+	})
 }
 
 // chatMessageRow draws one turn inside the centred reading column: the
@@ -391,7 +467,9 @@ func (s *uiState) chatEmpty(c *gui.Context) {
 			hint = "先接一个上游，再回来测试对话。"
 		} else if model == nil {
 			tone = t.Warning
-			title = "左侧还没有可用的模型"
+			// The picker folds away on narrow windows, so the empty state
+			// must not point at a column that may not be there.
+			title = "还没有可用的模型"
 			hint = "在「模型」页添加模型，或从上游目录拉取后再回来。"
 		}
 		gui.Box(c).Size(48, 48).Radius(12).Center().Background(accentWash(t)).
@@ -480,8 +558,10 @@ func (s *uiState) chatUserMessage(c *gui.Context, m chatMessage) {
 // said, and the actions that make the turn reusable (copy, retry).
 func (s *uiState) chatAnswer(c *gui.Context, m chatMessage) {
 	t := c.Theme()
-	width, _ := c.Size()
-	compact := width < 1000
+	compact := s.chatCompact(c)
+	// Markdown's default link color is the accent fill, which is too heavy on
+	// the night ground; accentInk is the readable sibling of the same hue.
+	s.chatMD.Theme = &markdown.Theme{Link: accentInk(t)}
 	gui.Row(c).FillWidth().Justify(gui.Center).Children(func() {
 		gui.Column(c).MaxWidth(760).FillWidth().Gap(3).Children(func() {
 			gui.Row(c).FillWidth().Gap(6).AlignItems(gui.Center).Children(func() {
@@ -497,7 +577,7 @@ func (s *uiState) chatAnswer(c *gui.Context, m chatMessage) {
 				}
 				nameWidth := float32(240)
 				if compact {
-					nameWidth = 170
+					nameWidth = 120
 				}
 				gui.Text(c, name).FontSize(fsLabel).Bold().
 					TextColor(textSecondary(t)).MaxWidth(nameWidth).
@@ -508,8 +588,19 @@ func (s *uiState) chatAnswer(c *gui.Context, m chatMessage) {
 				}
 				switch {
 				case m.Pending:
-					if m.Stream {
-						pill(c, "流式", infoTone(t), infoTone(t).Alpha(0.12))
+					// A live turn says so even before its first byte: the
+					// spinner above is the global signal, this one is this
+					// answer's, with how much has actually arrived.
+					pill(c, "生成中", infoTone(t), infoTone(t).Alpha(0.12))
+					if !compact {
+						if n := len([]rune(m.Text)); n > 0 {
+							gui.Text(c, fmt.Sprintf("已接收 %d 字", n)).FontSize(fsLabel).
+								TextColor(t.TextMuted).SingleLine()
+						}
+						if elapsed := chatElapsed(m); elapsed != "" {
+							gui.Text(c, elapsed).FontSize(fsLabel).Font(monoFamily).
+								TextColor(t.TextMuted).SingleLine()
+						}
 					}
 				case m.Stopped:
 					pill(c, "已停止", t.Warning, t.Warning.Alpha(0.12))
@@ -520,16 +611,34 @@ func (s *uiState) chatAnswer(c *gui.Context, m chatMessage) {
 					if m.ErrType != "" {
 						pill(c, m.ErrType, t.Danger, t.Danger.Alpha(0.12))
 					}
+				case m.Stream:
+					// A settled streamed answer keeps the mode it was sent
+					// with, so flipping the toggle does not relabel history.
+					pill(c, "流式", infoTone(t), infoTone(t).Alpha(0.12))
 				}
 				gui.Spacer(c)
 				if !m.Pending && m.Text != "" {
-					if iconButton(c, iconCopy(), "复制").FontSize(fsLabel).Padding(1, 6).Clicked() {
+					// A narrow answer head is already carrying a name, a time
+					// and a mode pill; the two actions stay reachable as glyphs
+					// whose labels are still their accessible names.
+					var copyBtn gui.Element
+					if compact {
+						copyBtn = glyphButton(c, iconCopy(), "复制", "复制回答")
+					} else {
+						copyBtn = iconButton(c, iconCopy(), "复制").FontSize(fsLabel).Padding(1, 6)
+					}
+					if copyBtn.Clicked() {
 						c.WriteClipboard(m.Text)
 						s.flash("已复制到剪贴板", false)
 					}
 				}
 				if !m.Pending {
-					retry := iconButton(c, iconUndo(), "重试").FontSize(fsLabel).Padding(1, 6)
+					var retry gui.Element
+					if compact {
+						retry = glyphButton(c, iconUndo(), "重试", "重新发送同一个提问")
+					} else {
+						retry = iconButton(c, iconUndo(), "重试").FontSize(fsLabel).Padding(1, 6)
+					}
 					if s.chatSending {
 						retry.Disabled(true)
 					}
@@ -543,9 +652,16 @@ func (s *uiState) chatAnswer(c *gui.Context, m chatMessage) {
 			// model's text rather than as a new page section.
 			gui.Column(c).FillWidth().Padding(0, 0, 0, 26).Gap(4).Children(func() {
 				// Partial text stays readable when a stream fails: it is often
-				// the only clue about where the upstream stopped.
+				// the only clue about where the upstream stopped. Answers are
+				// Markdown, so fences, tables and links read as themselves;
+				// Stream gives a live turn the same treatment with a smooth
+				// reveal instead of plain text that repaints whole.
 				if m.Text != "" {
-					gui.Text(c, m.Text).FontSize(fsBody).LineHeight(1.7).Selectable()
+					if m.Pending {
+						markdown.Stream(c, m.Text, &s.chatMD)
+					} else {
+						markdown.View(c, m.Text, &s.chatMD)
+					}
 				}
 				if m.ErrText != "" {
 					s.chatErrorBlock(c, m)
@@ -629,6 +745,7 @@ func (s *uiState) chatUsageLine(c *gui.Context, m chatMessage) {
 func (s *uiState) chatComposer(c *gui.Context) {
 	t := c.Theme()
 	model := s.chatSelectedModel()
+	compact := s.chatCompact(c)
 	gui.Row(c).FillWidth().Justify(gui.Center).Children(func() {
 		gui.Column(c).MaxWidth(760).FillWidth().Padding(spM).Gap(spS).Radius(cardRadius).
 			Shrink(0).Background(t.Surface).Border(1, t.Border).
@@ -637,34 +754,35 @@ func (s *uiState) chatComposer(c *gui.Context) {
 				s.chatComposerModel(c, model)
 				s.chatParamChips(c)
 				gui.Spacer(c)
-				width, _ := c.Size()
-				if n := s.chatContextMessages(); n > 0 && width >= 1000 {
-					gui.Text(c, fmt.Sprintf("上下文 %d 条 · 约 %s tokens",
-						n, fmtInt(int64(s.chatContextTokens())))).
-						FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+				if !compact {
+					s.chatContextMeter(c, model)
 				}
 			})
 
-			// The input sits in its own hairline box: the composer's card holds
-			// the controls, the box holds what is being typed.
-			gui.Column(c).FillWidth().Padding(6, 10).Radius(8).Border(1, t.Border).
-				Background(t.Surface).Children(func() {
-				input := gui.TextAreaBase(c, &s.chatDraft).FillWidth().Lines(1, 6).
-					Padding(0, 0).Placeholder("输入一条测试消息…").Label("测试消息").AutoFocus()
-				input.OnTextKey(func(k gui.TextKey) bool {
-					if k.Key == gui.KeyEnter && k.Mods == 0 {
-						if s.sendChat() {
-							k.SetText("")
+			// The field and its one action share a row: the button sits at the
+			// field's right edge, bottom-aligned so it stays put while the
+			// textarea grows, rather than under the hint line.
+			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.End).Children(func() {
+				// The input keeps its own hairline box: the composer's card
+				// holds the controls, the box holds what is being typed.
+				gui.Column(c).Grow(1).Shrink(1).Padding(6, 10).Radius(8).
+					Border(1, t.Border).Background(t.Surface).Children(func() {
+					input := gui.TextAreaBase(c, &s.chatDraft).FillWidth().Lines(1, 6).
+						Padding(0, 0).Placeholder("输入一条测试消息…").Label("测试消息").AutoFocus()
+					input.OnTextKey(func(k gui.TextKey) bool {
+						if k.Key == gui.KeyEnter && k.Mods == 0 {
+							if s.sendChat() {
+								k.SetText("")
+							}
+							return true
 						}
-						return true
-					}
-					return false
+						return false
+					})
 				})
+				s.chatSendControl(c, model)
 			})
 
 			gui.Row(c).FillWidth().Height(30).Gap(spS).AlignItems(gui.Center).Children(func() {
-				width, _ := c.Size()
-				compact := width < 1000
 				hint := "发送会写入 /ui/chat-test · 失败或停止的一轮不进上下文"
 				if compact {
 					hint = "会写入请求日志 · 失败 / 停止不进上下文"
@@ -676,40 +794,62 @@ func (s *uiState) chatComposer(c *gui.Context) {
 					gui.Text(c, fmt.Sprintf("草稿约 %d tokens", n)).
 						FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
 				}
-				if s.chatSending {
-					stop := gui.Button(c, "").Size(30, 30).Radius(15).Center().
-						Background(t.Danger.Alpha(0.12)).Border(1, t.Danger.Alpha(0.28))
-					stop.Children(func() {
-						gui.Icon(c, iconStop()).FontSize(12).TextColor(t.Danger)
-					})
-					stop.Label("停止生成").Tooltip("停止生成")
-					if stop.Clicked() {
-						s.stopChat()
-					}
-					return
-				}
-				ready := model != nil && strings.TrimSpace(s.chatDraft) != ""
-				send := gui.Button(c, "").Size(30, 30).Radius(15).Center()
-				if ready {
-					send.Background(t.Accent)
-				} else {
-					send.Background(t.Border)
-				}
-				send.Children(func() {
-					tone := t.AccentText
-					if !ready {
-						tone = t.TextMuted
-					}
-					gui.Icon(c, iconSend()).FontSize(14).TextColor(tone)
-				})
-				send.Label("发送消息").Tooltip("发送")
-				send.Disabled(!ready)
-				if send.Clicked() {
-					s.sendChat()
-				}
 			})
 		})
 	})
+}
+
+// chatSendControl is the round action beside the input: send while the draft
+// can go, stop while a turn is live. The button's own padding is cleared so the
+// glyph centres in the circle instead of riding the theme's text padding; the
+// send arrow is drawn a step larger and bolder than a label-sized icon because
+// it is the only thing on the button.
+func (s *uiState) chatSendControl(c *gui.Context, model *admin.ModelView) {
+	t := c.Theme()
+	b := gui.Button(c, "").Size(32, 32).Radius(16).Padding(0).Center().Shrink(0)
+
+	if s.chatSending {
+		b.Background(t.Danger.Alpha(0.14)).Border(1, t.Danger.Alpha(0.30))
+		if b.Hovered() {
+			b.Background(t.Danger.Alpha(0.22))
+		}
+		b.Children(func() {
+			gui.Box(c).Size(11, 11).Radius(2.5).Background(t.Danger)
+		})
+		b.Label("停止生成").Tooltip("停止生成")
+		if b.Clicked() {
+			s.stopChat()
+		}
+		return
+	}
+
+	ready := model != nil && strings.TrimSpace(s.chatDraft) != ""
+	if ready {
+		bg := t.Accent
+		switch {
+		case b.Pressed():
+			bg = t.AccentPressed
+		case b.Hovered():
+			bg = t.AccentHover
+		}
+		b.Background(bg)
+	} else {
+		// Disabled buttons draw at half opacity, so the source colors are a
+		// step stronger than the result: a faint surface and a legible glyph.
+		b.Background(t.Border).Border(1, t.Border)
+	}
+	tone := t.AccentText
+	if !ready {
+		tone = t.Text
+	}
+	b.Children(func() {
+		gui.Icon(c, iconSend()).FontSize(16).TextColor(tone)
+	})
+	b.Label("发送消息").Tooltip("发送 (Enter)")
+	b.Disabled(!ready)
+	if b.Clicked() {
+		s.sendChat()
+	}
 }
 
 // chatParamChips are the two sampling knobs above the input: temperature and
@@ -742,6 +882,37 @@ func (s *uiState) chatParamChips(c *gui.Context) {
 	}).FontSize(fsLabel).Padding(2, 6).Radius(6)
 }
 
+// chatContextMeter is what the next request will carry: how many messages and
+// how much of the model's window they are estimated to fill, so a long test
+// session shows its cost before the upstream rejects it. The reading is an
+// estimate (the newest measured prompt plus what came after), so it is labelled
+// as one and explained on hover.
+func (s *uiState) chatContextMeter(c *gui.Context, model *admin.ModelView) {
+	n := s.chatContextMessages()
+	if n == 0 {
+		return
+	}
+	t := c.Theme()
+	used := s.chatContextTokens()
+	total := 0
+	if model != nil {
+		total = model.ContextWindow
+	}
+	label := fmt.Sprintf("上下文 %d 条 · 约 %s tokens", n, fmtInt(int64(used)))
+	if total > 0 {
+		label = fmt.Sprintf("上下文 %d 条 · 约 %s / %s tokens", n,
+			fmtInt(int64(used)), chatContextLabel(model))
+	}
+	row := gui.Row(c).Gap(spS).AlignItems(gui.Center).
+		Tooltip("按最近一次响应实测的输入 + 输出估算，包含此前成功完成的所有轮次")
+	row.Children(func() {
+		if total > 0 {
+			meter(c, float64(used), float64(total), 56)
+		}
+		gui.Text(c, label).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+	})
+}
+
 // chatTemperatureLabel renders a temperature without trailing zeros: 0.7, 1,
 // 0.3 — the same string the chip and its menu use.
 func chatTemperatureLabel(v float64) string {
@@ -764,13 +935,13 @@ func (s *uiState) chatComposerModel(c *gui.Context, model *admin.ModelView) {
 		if name == "" {
 			name = model.PublicName
 		}
-		width, _ := c.Size()
+		compact := s.chatCompact(c)
 		nameWidth := float32(140)
-		if width < 1000 {
+		if compact {
 			nameWidth = 96
 		}
 		gui.Text(c, name).FontSize(fsLabel).Bold().SingleLine().MaxWidth(nameWidth)
-		if label := chatContextLabel(model); label != "" && width >= 1000 {
+		if label := chatContextLabel(model); label != "" && !compact {
 			gui.Text(c, label).FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted)
 		}
 		if !s.chatEffectiveStream(model) {

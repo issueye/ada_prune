@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -188,7 +189,12 @@ func TestChatSendStreamsAnswerAndKeepsContext(t *testing.T) {
 	}
 
 	tt.Frame()
-	for _, want := range []string{"ping", "你好，世界", "输入 12", "输出 4", "finish stop", "复制", "重试"} {
+	for _, want := range []string{
+		"ping", "你好，世界", "输入 12", "输出 4", "finish stop", "复制", "重试",
+		// The composer reports what the next request carries against the
+		// model's window, so a long test session sees its cost growing.
+		"上下文 2 条", "/ 128K",
+	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q; texts: %v", want, tt.Texts())
 		}
@@ -341,6 +347,258 @@ func TestChatNonStreamingTurn(t *testing.T) {
 	}
 }
 
+// TestChatAnswerRendersMarkdown pins the reading side of the test bench: a
+// model answer that is Markdown reads as Markdown — bold prose, a fenced code
+// block with its own copy button — instead of a wall of raw punctuation.
+func TestChatAnswerRendersMarkdown(t *testing.T) {
+	state, tt := chatTester(t)
+
+	answer := "**编译通过**\n\n```go\nfmt.Println(\"hi\")\n```\n"
+	state.chatSend = func(ctx context.Context, model string, turns []app.ChatMessage,
+		stream bool, params app.ChatParams, onDelta func(string)) (app.ChatResult, error) {
+		onDelta(answer)
+		return app.ChatResult{Text: answer, FinishReason: "stop"}, nil
+	}
+	state.chatDraft = "给我一段代码"
+	tt.Frame()
+	if err := tt.Click("发送消息"); err != nil {
+		t.Fatalf("click send: %v", err)
+	}
+	tt.Frame()
+
+	for _, want := range []string{"编译通过", "fmt.Println", "Copy code"} {
+		if !tt.HasText(want) {
+			t.Fatalf("markdown answer is missing %q; texts: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("Copy code"); err != nil {
+		t.Fatalf("copy code: %v", err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); !strings.Contains(got, "fmt.Println") {
+		t.Fatalf("clipboard = %q, want the code block", got)
+	}
+}
+
+// TestChatSendButtonSitsBesideInput pins the composer's new geometry: the
+// round action is to the right of the field and overlaps it vertically, not a
+// control under the hint line.
+func TestChatSendButtonSitsBesideInput(t *testing.T) {
+	state, tt := chatTester(t)
+	state.chatDraft = "ping"
+	tt.Frame()
+
+	input, ok := tt.Find("测试消息")
+	if !ok {
+		t.Fatalf("missing the message field; texts: %v", tt.Texts())
+	}
+	send, ok := tt.Find("发送消息")
+	if !ok {
+		t.Fatalf("missing the send button; texts: %v", tt.Texts())
+	}
+	if send.X < input.X+input.W {
+		t.Fatalf("send at %+v should sit right of the field at %+v", send, input)
+	}
+	if send.Y >= input.Y+input.H || send.Y+send.H <= input.Y {
+		t.Fatalf("send at %+v should overlap the field at %+v vertically", send, input)
+	}
+	if send.W < 30 || send.H < 30 {
+		t.Fatalf("send button = %vx%v, want a 30+ DIP target", send.W, send.H)
+	}
+}
+
+// TestChatSendIconIsCentered checks the drawing, not only the layout: the
+// white arrow must centre in the accent circle. The button used to keep the
+// theme's text padding, which pushed the glyph about seven DIPs to the right.
+func TestChatSendIconIsCentered(t *testing.T) {
+	state, tt := chatTester(t)
+	state.chatDraft = "ping"
+	tt.Frame()
+
+	button, ok := tt.Find("发送消息")
+	if !ok {
+		t.Fatalf("missing the send button; texts: %v", tt.Texts())
+	}
+	img := tt.Image()
+
+	// The accent circle is the only blue ground in the composer; measuring
+	// against it, rather than the button's text bounds, is what makes this an
+	// icon-centring test.
+	minX, maxX, minY, maxY := 1<<30, -1, 1<<30, -1
+	for y := int(button.Y) - 4; y <= int(button.Y+button.H)+4; y++ {
+		for x := int(button.X) - 4; x <= int(button.X+button.W)+4; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if r < 0x5000 && g > 0x2800 && b > 0x6000 && b > g {
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+		}
+	}
+	if maxX < minX {
+		t.Fatalf("no accent circle inside the send button at %+v", button)
+	}
+	circleX := float32(minX+maxX) / 2
+	circleY := float32(minY+maxY) / 2
+
+	// The white arrow inside the circle: anything lighter than the accent.
+	// The inner margin keeps the circle's antialiased rim out of the reading.
+	iconMinX, iconMaxX, iconMinY, iconMaxY := 1<<30, -1, 1<<30, -1
+	for y := minY + 3; y <= maxY-3; y++ {
+		for x := minX + 3; x <= maxX-3; x++ {
+			r, _, _, _ := img.At(x, y).RGBA()
+			if r > 0x3c00 {
+				if x < iconMinX {
+					iconMinX = x
+				}
+				if x > iconMaxX {
+					iconMaxX = x
+				}
+				if y < iconMinY {
+					iconMinY = y
+				}
+				if y > iconMaxY {
+					iconMaxY = y
+				}
+			}
+		}
+	}
+	if iconMaxX < iconMinX {
+		t.Fatalf("no arrow pixels inside the accent circle at %+v", button)
+	}
+	iconX := float32(iconMinX+iconMaxX) / 2
+	iconY := float32(iconMinY+iconMaxY) / 2
+	if d := iconX - circleX; d < -1.5 || d > 1.5 {
+		t.Fatalf("send icon x = %.1f, circle centre %.1f: off by %.1f", iconX, circleX, d)
+	}
+	if d := iconY - circleY; d < -1.5 || d > 1.5 {
+		t.Fatalf("send icon y = %.1f, circle centre %.1f: off by %.1f", iconY, circleY, d)
+	}
+}
+
+// TestChatStreamingShowsLiveStatus pins the pending answer's own status: the
+// header names the turn as generating and counts what has arrived, while the
+// text itself comes in as Markdown.
+func TestChatStreamingShowsLiveStatus(t *testing.T) {
+	state, tt := chatTester(t)
+
+	state.chatSending = true
+	state.chatCancel = func() {}
+	state.chatMessages = []chatMessage{
+		{ID: 1, Role: "user", Text: "流式回答", Started: time.Now()},
+		{
+			ID: 2, Role: "assistant", Pending: true, Stream: true,
+			Text:     "已经到了一些 **文本**，还有更多在路上。",
+			Provider: "OpenAI 主号", ProviderKind: "openai_compatible",
+			Model: state.chatModel, DisplayName: "DeepSeek V4 Flash",
+			Started: time.Now().Add(-2 * time.Second),
+		},
+	}
+	tt.Frame()
+
+	for _, want := range []string{"生成中", "已接收"} {
+		if !tt.HasText(want) {
+			t.Fatalf("pending answer is missing %q; texts: %v", want, tt.Texts())
+		}
+	}
+	// The head's controls must survive the extra spinner and waiting label:
+	// a squeezed toggle would read as "…" and lose its accessible name.
+	for _, want := range []string{"会话", "等待上游", "流式", "清空"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("the sending head is missing %q; texts: %v", want, tt.Texts())
+		}
+	}
+	if _, ok := tt.Find("Enter 发送 · Shift+Enter 换行"); ok {
+		t.Fatalf("the keyboard hint should yield while a turn runs; texts: %v", tt.Texts())
+	}
+
+	// The partial answer streams as Markdown too: once the reveal catches up,
+	// the tail of the half-written reply is on screen.
+	tt.Advance(500 * time.Millisecond)
+	if !tt.HasText("还有更多在路上") {
+		t.Fatalf("the streamed Markdown tail is missing; texts: %v", tt.Texts())
+	}
+}
+
+// TestChatPickerCollapsesForRoom pins the split's other half: the picker folds
+// away entirely when the transcript needs the width, and the header always
+// offers the way back.
+func TestChatPickerCollapsesForRoom(t *testing.T) {
+	state, tt := chatTester(t)
+
+	if err := tt.Click("收起模型选择器"); err != nil {
+		t.Fatalf("collapse picker: %v", err)
+	}
+	tt.Frame()
+	if !state.chatPickerHidden {
+		t.Fatal("the picker should be folded away")
+	}
+	if _, ok := tt.Find("供应商与模型"); ok {
+		t.Fatalf("the folded picker should leave no column behind; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("选择模型") {
+		t.Fatalf("the folded picker needs a visible way back; texts: %v", tt.Texts())
+	}
+
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatalf("restore picker: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("供应商与模型"); state.chatPickerHidden || !ok {
+		t.Fatalf("the picker should be back; hidden=%v texts=%v",
+			state.chatPickerHidden, tt.Texts())
+	}
+}
+
+// TestChatJumpToLatest pins the escape from a long transcript: once the reader
+// scrolls away from the end the list offers one click back, and the offer goes
+// away when the newest turn is in view again.
+func TestChatJumpToLatest(t *testing.T) {
+	state, tt := chatTester(t)
+	tt.SetSize(760, 640)
+	state.chatMessages = nil
+	now := time.Now()
+	for i := 0; i < 12; i++ {
+		state.chatMessages = append(state.chatMessages,
+			chatMessage{ID: int64(2*i + 1), Role: "user",
+				Text:    strings.Repeat(fmt.Sprintf("第 %d 个问题。", i), 3),
+				Started: now},
+			chatMessage{ID: int64(2*i + 2), Role: "assistant", InContext: true,
+				Text:     strings.Repeat("这是一段足够长的回答，用来把会话撑出滚动。", 6),
+				Provider: "OpenAI 主号", ProviderKind: "openai_compatible",
+				Model: state.chatModel, DisplayName: "DeepSeek V4 Flash",
+				Started: now},
+		)
+	}
+	tt.Frame()
+	if tt.HasText("回到最新") {
+		t.Fatal("a list already at its end should not offer the jump")
+	}
+
+	// Scroll the transcript up, far enough to leave the end behind.
+	tt.Scroll(560, 260, 0, -1200)
+	tt.Frame()
+	if !tt.HasText("回到最新") {
+		t.Fatalf("the jump back should appear after scrolling up; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("回到最新"); err != nil {
+		t.Fatalf("jump to latest: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("回到最新") {
+		t.Fatalf("the jump should go away at the end; texts: %v", tt.Texts())
+	}
+}
+
 // TestChatStreamingShowsStop pins the live state: a pending answer shows the
 // wait line, the composer turns its send button into stop, and stopping marks
 // the turn instead of failing it.
@@ -425,7 +683,7 @@ func TestChatWithoutModelsPointsAtTheModelPage(t *testing.T) {
 	}
 	tt.Frame()
 
-	if !tt.HasText("左侧还没有可用的模型") {
+	if !tt.HasText("还没有可用的模型") {
 		t.Fatalf("empty state is missing; texts: %v", tt.Texts())
 	}
 	if err := tt.Click("前往模型页"); err != nil {
@@ -436,19 +694,45 @@ func TestChatWithoutModelsPointsAtTheModelPage(t *testing.T) {
 	}
 }
 
-func TestChatNarrowWindowKeepsComposerVisible(t *testing.T) {
-	_, tt := chatTester(t)
+// TestChatNarrowWindowFoldsPicker covers the responsive default: at the minimum
+// width the picker folds itself away, the composer stays fully visible, and the
+// tree is one click back without pushing the composer out of the window.
+func TestChatNarrowWindowFoldsPicker(t *testing.T) {
+	state, tt := chatTester(t)
 	tt.SetSize(760, 640)
 	tt.Frame()
 
+	if _, ok := tt.Find("供应商与模型"); ok {
+		t.Fatalf("the picker should fold at 760; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("选择模型") {
+		t.Fatalf("the folded picker needs a visible way back; texts: %v", tt.Texts())
+	}
+	for _, label := range []string{"选择模型", "发送消息"} {
+		assertInsideWindow(t, tt, label)
+	}
+
+	if err := tt.Click("选择模型"); err != nil {
+		t.Fatalf("open picker: %v", err)
+	}
+	tt.Frame()
+	if state.chatPickerHidden {
+		t.Fatal("the explicit choice should keep the picker open")
+	}
 	for _, label := range []string{"供应商与模型", "发送消息"} {
-		box, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("missing %q at the minimum width; texts: %v", label, tt.Texts())
-		}
-		if box.X < 0 || box.Y < 0 || box.X+box.W > 760 || box.Y+box.H > 640 {
-			t.Fatalf("%q at %+v is outside the 760x640 window", label, box)
-		}
+		assertInsideWindow(t, tt, label)
+	}
+}
+
+// assertInsideWindow pins a control to the 760x640 minimum window.
+func assertInsideWindow(t *testing.T, tt *gui.Tester, label string) {
+	t.Helper()
+	box, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("missing %q at the minimum width; texts: %v", label, tt.Texts())
+	}
+	if box.X < 0 || box.Y < 0 || box.X+box.W > 760 || box.Y+box.H > 640 {
+		t.Fatalf("%q at %+v is outside the 760x640 window", label, box)
 	}
 }
 

@@ -53,10 +53,19 @@ func surface(c *gui.Context, fn func()) {
 }
 
 // surfaceWidth is surface at a fixed width, for a panel that stands beside the
-// page's main column rather than filling it (the chat picker, a detail rail).
+// page's main column rather than filling it (a detail rail).
 func surfaceWidth(c *gui.Context, width float32, fn func()) {
 	t := c.Theme()
 	gui.Column(c).Width(width).FillHeight().Radius(cardRadius).
+		Background(t.Surface).Border(1, t.Border).Clip().Children(fn)
+}
+
+// surfaceFill is surface stretched to the height its parent gives it, for a
+// pane whose size comes from a split rather than from its content (the chat
+// picker).
+func surfaceFill(c *gui.Context, fn func()) {
+	t := c.Theme()
+	gui.Column(c).FillWidth().FillHeight().Radius(cardRadius).
 		Background(t.Surface).Border(1, t.Border).Clip().Children(fn)
 }
 

@@ -620,7 +620,9 @@ func chatMessageTime(t time.Time) string {
 	return t.Format("15:04:05")
 }
 
-// chatElapsed renders how long a live turn has been streaming.
+// chatElapsed renders how long a live turn has been running. It says nothing
+// for the first few frames of a turn, where "0ms" would be noise rather than a
+// reading, and it uses the measured duration once the turn has closed.
 func chatElapsed(m chatMessage) string {
 	if m.Started.IsZero() {
 		return ""
@@ -629,8 +631,8 @@ func chatElapsed(m chatMessage) string {
 	if m.Duration > 0 {
 		elapsed = m.Duration
 	}
-	if elapsed < time.Second {
-		return fmt.Sprintf("%dms", elapsed.Milliseconds())
+	if elapsed < 100*time.Millisecond {
+		return ""
 	}
-	return fmt.Sprintf("%.1fs", elapsed.Seconds())
+	return fmtDuration(elapsed.Milliseconds())
 }

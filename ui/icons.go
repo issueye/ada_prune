@@ -195,15 +195,13 @@ var iconChat = sync.OnceValue(func() *gui.SVG {
 			`a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>`))
 })
 
-// iconSend submits the composer: an arrow up.
+// iconSend submits the composer: an upward arrow, drawn a step bolder than the
+// label-sized icons because it is the only mark inside a filled circle.
 var iconSend = sync.OnceValue(func() *gui.SVG {
-	return gui.MustParseSVG(strokeIcon(
-		`<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>`))
-})
-
-// iconStop cancels the live test turn: a square.
-var iconStop = sync.OnceValue(func() *gui.SVG {
-	return gui.MustParseSVG(strokeIcon(`<rect x="6" y="6" width="12" height="12" rx="2"/>`))
+	return gui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"` +
+		` fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"` +
+		` stroke-linejoin="round"><path d="M12 18.5V5.5"/>` +
+		`<path d="M5.5 12 12 5.5 18.5 12"/></svg>`))
 })
 
 // iconUndo resends a turn: an arrow turning back.

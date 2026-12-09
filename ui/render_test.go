@@ -103,7 +103,10 @@ func TestRenderPages(t *testing.T) {
 			{ID: 1, Role: "user", Text: "用一句话介绍一下你自己，并说明你支持流式输出。", Started: time.Now().Add(-3 * time.Minute)},
 			{
 				ID: 2, Role: "assistant", InContext: true, Stream: true,
-				Text:         "我是 AdaPrune 网关。你可以在这里验证上游连通、流式首字和 token 计费；本页的每次发送都会以 /ui/chat-test 记入请求日志。",
+				Text: "我是 **AdaPrune 网关**，这一页用来验证上游连通、流式首字与 token 计费。" +
+					"\n\n- 每次发送都会写入 `/ui/chat-test` 请求日志\n" +
+					"- 失败或停止的一轮保留在界面上，但不进入下一次上下文\n\n" +
+					"```json\n{\"provider\": \"OpenAI 主号\", \"stream\": true}\n```",
 				Provider:     model.ProviderName,
 				ProviderKind: model.ProviderKind,
 				Model:        model.PublicName,
@@ -119,6 +122,13 @@ func TestRenderPages(t *testing.T) {
 	tt.Frame()
 	writePNG(t, tt, filepath.Join(out, "chat-conversation.png"))
 
+	// A draft that can be sent: the round action turns accent, sits at the
+	// input's right edge and shows the icon the disabled state must not.
+	state.chatDraft = "给我一段 JSON"
+	tt.Frame()
+	writePNG(t, tt, filepath.Join(out, "chat-composing.png"))
+	state.chatDraft = ""
+
 	state.dark = true
 	tt.Frame()
 	writePNG(t, tt, filepath.Join(out, "chat-night.png"))
@@ -130,6 +140,29 @@ func TestRenderPages(t *testing.T) {
 	tt.Frame()
 	writePNG(t, tt, filepath.Join(out, "chat-narrow.png"))
 	tt.SetSize(1280, 860)
+
+	// A live turn: the answer says it is generating, counts what has arrived and
+	// keeps its Markdown streaming in place.
+	if model := state.chatSelectedModel(); model != nil {
+		state.chatSending = true
+		state.chatCancel = func() {}
+		state.chatMessages = []chatMessage{
+			{ID: 7, Role: "user", Text: "流式给我一段 Markdown。", Started: time.Now().Add(-2 * time.Second)},
+			{
+				ID: 8, Role: "assistant", Pending: true, Stream: true,
+				Text:     "先说结论：**链路是通的**。\n\n- 首字已经到达\n- 正在把剩余内容写出来…",
+				Provider: model.ProviderName, ProviderKind: model.ProviderKind,
+				Model: model.PublicName, DisplayName: model.DisplayName,
+				Started: time.Now().Add(-2 * time.Second),
+			},
+		}
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+		writePNG(t, tt, filepath.Join(out, "chat-streaming.png"))
+		state.chatSending = false
+		state.chatCancel = nil
+		state.chatMessages = nil
+	}
 
 	// A failed turn: status, type, the retry action and the note that the
 	// exchange stays out of the next request.

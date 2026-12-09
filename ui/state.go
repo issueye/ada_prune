@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	gui "github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"github.com/learningdog1/ada_prune/internal/admin"
 	"github.com/learningdog1/ada_prune/internal/app"
 	"github.com/learningdog1/ada_prune/internal/gateway"
@@ -192,6 +193,17 @@ type uiState struct {
 	chatMessages   []chatMessage
 	chatSending    bool
 	chatStreamOn   bool
+	// chatPickerWidth is the split's first pane width; chatPickerHidden folds
+	// that pane away entirely when the transcript needs the room, and
+	// chatPickerPinned records an explicit fold/unfold that wins over the
+	// automatic narrow-window fold. All three are session choices, not
+	// persisted preferences.
+	chatPickerWidth  float32
+	chatPickerHidden bool
+	chatPickerPinned bool
+	// chatMD is the Markdown options every answer shares. The zero value
+	// follows the window theme, so answers read correctly in night mode.
+	chatMD markdown.Options
 	// chatTemperature and chatMaxTokens are the two sampling chips above the
 	// composer. Zero max tokens means "let the model decide", so the field is
 	// left out of the request entirely.
@@ -268,6 +280,7 @@ func newUIState(a *app.App) *uiState {
 		recentSel:       -1,
 		chatStreamOn:    true,
 		chatTemperature: 0.7,
+		chatPickerWidth: 276,
 		chatSend:        a.TestChat,
 	}
 	// The collapsed sidebar survives restarts; a missing or unreadable
