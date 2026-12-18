@@ -163,7 +163,7 @@
 | Web 框架 | 标准库 `net/http` + `ServeMux` | 路由数量有限（≤ 40），不引入 gin；SSE 与中间件手写更可控 |
 | ORM | 无，手写 SQL | 表少、查询固定；避免 GORM 带来的方言复杂度 |
 | DI | 手工构造（`app.New`） | 依赖图浅，`samber/do` 是过度设计 |
-| UI | mygo v0.7.4 原生 | 单二进制、无 webview、无前端构建 |
+| UI | mygo v0.10.0 + Onevra v0.2026.19 原生 | 单二进制、无 webview、无前端构建；Onevra 提供主题与通用控件 |
 | 加密 | `crypto/aes` + GCM | 标准库即可 |
 | 令牌 | 不做 JWT | 单机单用户，管理面只需一个可选的静态 token |
 
@@ -805,3 +805,14 @@ P0–P10 交付完毕。剩余的可选项（不在原计划内）：
 
 `go test ./...` 目前 **263 个用例**，`gofmt -l .` 与 `go vet ./...` 干净。
 
+### P14 · UI 接入 Onevra 组件库（2026-12）
+
+按 [Onevra Components](https://oneo-me.github.io/onevra/docs/components) 调整桌面 UI：
+MyGo v0.7.4 → v0.10.0，新增 `github.com/oneo-me/onevra/source` v0.2026.19（纯 Go，
+不引入 webview）。`ui/theme.go` 改用 Onevra 暖纸 / 暖炭 / 陶土强调色；按钮、输入框、
+下拉、开关、复选、徽标、菜单、弹窗、页签、展开态侧栏行、加载态与 Lucide 图标全部换成
+Onevra 控件，表格 / 图表 / KPI 带等产品化骨架保留。详见 [06 §4.1–4.2](06-ui-plan.md)。
+
+验证：`go test ./...`、`CGO_ENABLED=0 go test ./...`、`go vet ./...`、
+`go tool mygo vet .` 全通过；`RENDER_UI=1 go test ./ui -run TestRenderPages` 重新生成
+全套 `build/ui/*.png` 并逐屏检查。契约影响：无（仅 `ui/`、go.mod/go.sum 与文档）。

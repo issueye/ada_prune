@@ -6,6 +6,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/store"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // keysPage manages downstream keys: the one-time plaintext banner, the pool
@@ -199,7 +200,7 @@ func (s *uiState) oneTimeBanner(c *gui.Context) {
 			// The banner answers only to its owner: closing it (or leaving the
 			// page) clears it from state. The plaintext itself stays retrievable
 			// through the row actions.
-			if gui.Button(c, "关闭").FontSize(fsMicro).Padding(1, 8).Clicked() {
+			if ghostButton(c, "关闭").FontSize(fsMicro).Clicked() {
 				s.createdToken = ""
 			}
 		})
@@ -294,20 +295,20 @@ func (s *uiState) keyDialog(c *gui.Context) {
 			"下游工具用 sk-prune-* 作为 Bearer token；明文只在创建后显示一次。")
 
 		fieldLabel(c, "名称", "给这台下游工具起个名字，便于在日志里区分")
-		gui.TextInput(c, &s.keyFormName).FillWidth().Placeholder("例如 codex-local、ci-runner")
+		textField(c, &s.keyFormName).FillWidth().Placeholder("例如 codex-local、ci-runner")
 
 		fieldLabel(c, "额度（token）", "该密钥可消耗的 token 上限；留空表示不限")
-		gui.TextInput(c, &s.keyFormQuota).FillWidth().Font(monoFamily).
+		textField(c, &s.keyFormQuota).FillWidth().Font(monoFamily).
 			Placeholder("留空表示不限")
 
 		if s.keyFormError != "" {
 			noticeLine(c, t.Danger, s.keyFormError)
 		}
 		dialogFooter(c, func() {
-			if gui.Button(c, "取消").Clicked() {
+			if secondaryButton(c, "取消").Clicked() {
 				s.keyFormOpen = false
 			}
-			if gui.PrimaryButton(c, "创建").Clicked() {
+			if primaryButton(c, "创建").Clicked() {
 				s.createClientKey()
 			}
 		})
@@ -316,7 +317,7 @@ func (s *uiState) keyDialog(c *gui.Context) {
 
 // keyRowActions is the dropdown of one client key row.
 func (s *uiState) keyRowActions(c *gui.Context, index int, entry store.ClientKey) {
-	rowActions(c, func(m *gui.Menu) {
+	rowActions(c, func(m *components.Menu) {
 		if m.Item("复制").Chosen() {
 			s.copyClientKey(c, index)
 		}

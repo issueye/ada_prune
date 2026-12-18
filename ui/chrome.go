@@ -6,6 +6,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/version"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // view builds the window: the title bar the app draws itself, then the two
@@ -30,37 +31,45 @@ func (s *uiState) view(c *gui.Context) {
 		// The provider form is a modal so it can be opened from anywhere and
 		// cannot be confused with the page behind it. Escape or a click outside
 		// closes it (mygo clears the flag).
-		gui.Modal(c, &s.formOpen, func() {
+		components.Dialog(c, &s.formOpen, components.DialogOptions{Label: "供应商表单"}, func(panel gui.Element) {
+			panel.Width(680)
 			s.providerDialog(c)
 		})
-		gui.Modal(c, &s.modelFormOpen, func() {
+		components.Dialog(c, &s.modelFormOpen, components.DialogOptions{Label: "模型表单"}, func(panel gui.Element) {
+			panel.Width(640)
 			s.modelDialog(c)
 		})
-		gui.Modal(c, &s.discoverOpen, func() {
+		components.Dialog(c, &s.discoverOpen, components.DialogOptions{Label: "从上游拉取模型"}, func(panel gui.Element) {
+			panel.Width(600)
 			s.discoverDialog(c)
 		})
-		gui.Modal(c, &s.routeFormOpen, func() {
+		components.Dialog(c, &s.routeFormOpen, components.DialogOptions{Label: "路由模型表单"}, func(panel gui.Element) {
+			panel.Width(680)
 			s.routeDialog(c)
 		})
-		gui.Modal(c, &s.keyFormOpen, func() {
+		components.Dialog(c, &s.keyFormOpen, components.DialogOptions{Label: "客户端密钥表单"}, func(panel gui.Element) {
+			panel.Width(460)
 			s.keyDialog(c)
 		})
-		gui.Modal(c, &s.paletteOpen, func() {
+		components.Dialog(c, &s.paletteOpen, components.DialogOptions{Label: "命令面板"}, func(panel gui.Element) {
+			panel.Width(560)
 			s.paletteDialog(c)
 		})
 
 		// The destructive-action confirmation sits above everything, including
 		// the forms it may be opened from. Escape or 取消 drops the action.
-		choice := gui.AlertDialog(c, &s.confirmOpen, s.confirmTitle, s.confirmMessage,
-			"取消", s.confirmLabel)
-		if choice == 1 {
+		switch components.AlertDialog(c, &s.confirmOpen, components.AlertDialogOptions{
+			Title: s.confirmTitle, Message: s.confirmMessage,
+			ConfirmLabel: s.confirmLabel, CancelLabel: "取消",
+		}) {
+		case components.DialogConfirmed:
 			action := s.confirmAction
 			s.confirmAction = nil
 			if action != nil {
 				action()
 			}
-		} else if !s.confirmOpen {
-			// 取消 or Escape closed it: nothing destructive may run later.
+		case components.DialogCancelled:
+			// 取消, Escape or a backdrop click: nothing destructive may run later.
 			s.confirmAction = nil
 		}
 	})
@@ -186,11 +195,11 @@ func (s *uiState) titleBar(c *gui.Context) {
 		DragWindow().Background(t.Background).AlignItems(gui.Center).Children(func() {
 		// The palette's doorway sits in the chrome so it is reachable from
 		// every page without hunting for a shortcut.
-		search := gui.Row(c).Width(272).Height(26).Radius(5).Padding(0, 8).Gap(6).
-			Border(1, t.Border).Background(t.Surface).AlignItems(gui.Center).
-			Cursor(gui.CursorPointer)
+		search := components.Button(c, "", components.ButtonOutline).
+			Label("搜索页面、上游或模型").Width(272).Height(30).Padding(0, 10).
+			Justify(gui.Start).Gap(6)
 		search.Children(func() {
-			gui.Icon(c, iconSearch()).FontSize(fsLabel).TextColor(t.TextMuted)
+			components.Icon(c, iconSearch()).Size(fsLabel, fsLabel).TextColor(t.TextMuted)
 			gui.Text(c, "搜索页面、上游或模型").FontSize(fsLabel).TextColor(t.TextMuted).
 				SingleLine()
 			gui.Spacer(c)
@@ -207,11 +216,7 @@ func (s *uiState) titleBar(c *gui.Context) {
 		if s.dark {
 			label = "切换到浅色"
 		}
-		b := gui.Button(c, "").Padding(1, 6)
-		b.Children(func() {
-			gui.Icon(c, iconTheme()).FontSize(fsBody).TextColor(t.TextMuted).
-				Label(label).Tooltip(label)
-		})
+		b := components.IconButton(c, iconTheme(s.dark), label, components.IconButtonPlain)
 		if b.Clicked() {
 			s.toggleTheme()
 		}
@@ -257,13 +262,9 @@ func (s *uiState) header(c *gui.Context) {
 		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
 			s.pageActions(c)
 			if s.loading {
-				gui.Spinner(c)
+				components.Spinner(c, components.SpinnerRing).Label("加载中")
 			}
-			b := gui.Button(c, "").Padding(1, 5)
-			b.Children(func() {
-				gui.Icon(c, iconRefresh()).FontSize(fsBody).TextColor(t.TextMuted).
-					Label("刷新").Tooltip("刷新当前页 (Ctrl+R)")
-			})
+			b := components.IconButton(c, iconRefresh(), "刷新", components.IconButtonPlain)
 			if b.Clicked() {
 				s.pageErr = ""
 				s.reload()
@@ -285,7 +286,7 @@ func (s *uiState) pageActions(c *gui.Context) {
 		// The tail follows the 5s poll while on; off means the table only
 		// moves when the user refreshes, so a row stays put to read.
 		live := s.liveTail
-		gui.Toggle(c, &live, "实时刷新")
+		components.Switch(c, &live, "实时刷新", components.SwitchOptions{Compact: true})
 		s.liveTail = live
 	case "/models":
 		if iconButton(c, iconDownload(), "从上游拉取").Clicked() {
@@ -313,11 +314,11 @@ func (s *uiState) pageActions(c *gui.Context) {
 		if n := s.dirtySettingsCount(); n > 0 {
 			pill(c, fmt.Sprintf("未保存 %d 项", n), t.Warning, washTone(t.Warning))
 		}
-		if gui.Button(c, "重新载入").Clicked() {
+		if secondaryButton(c, "重新载入").Clicked() {
 			s.settingsError = ""
 			s.reload()
 		}
-		if gui.PrimaryButton(c, "保存").Clicked() {
+		if primaryButton(c, "保存").Clicked() {
 			s.saveSettings()
 		}
 	}

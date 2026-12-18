@@ -626,7 +626,7 @@ func (s *uiState) onboardingStep(c *gui.Context, n int, title, tagText, body str
 				action()
 			}
 		} else {
-			gui.Button(c, label).Disabled(true)
+			secondaryButton(c, label).Disabled(true)
 		}
 	})
 }

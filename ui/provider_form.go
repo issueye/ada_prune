@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"strings"
+
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/gateway"
-	"strings"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // providerForm creates or edits a provider: name, kind, base URL, upstream key,
@@ -29,7 +31,7 @@ func (s *uiState) providerDialog(c *gui.Context) {
 		gui.Row(c).Gap(spL).AlignItems(gui.Start).Children(func() {
 			gui.Column(c).Grow(1).Children(func() {
 				fieldWith(c, "名称", "唯一，用于列表与模型默认对外名", func() {
-					gui.TextInput(c, &s.formName).FillWidth().Placeholder("例如 Command Code 主号")
+					textField(c, &s.formName).FillWidth().Placeholder("例如 Command Code 主号")
 				})
 			})
 			if s.formIsNew {
@@ -37,7 +39,9 @@ func (s *uiState) providerDialog(c *gui.Context) {
 				gui.Column(c).Width(150).Children(func() {
 					fieldWith(c, "类型", "接入方式", func() {
 						label := accessModeLabel(s.formAccessMode)
-						if gui.Select(c, &label, []string{"API", "反代"}).FillWidth().Changed() {
+						modeSel := selectField(c, "类型", &label, []string{"API", "反代"})
+						modeSel.Trigger.FillWidth()
+						if modeSel.Trigger.Changed() {
 							mode := gateway.AccessAPI
 							if label == accessModeLabel(gateway.AccessReverseProxy) {
 								mode = gateway.AccessReverseProxy
@@ -52,10 +56,10 @@ func (s *uiState) providerDialog(c *gui.Context) {
 		s.providerProtocolField(c)
 
 		fieldWith(c, "BaseURL", "上游服务根地址", func() {
-			gui.TextInput(c, &s.formBaseURL).FillWidth().Placeholder("https://api.commandcode.ai")
+			textField(c, &s.formBaseURL).FillWidth().Placeholder("https://api.commandcode.ai")
 		})
 		fieldWith(c, "网络代理", "http / https / socks5，留空直连", func() {
-			gui.TextInput(c, &s.formProxy).FillWidth().Placeholder("http://127.0.0.1:7890")
+			textField(c, &s.formProxy).FillWidth().Placeholder("http://127.0.0.1:7890")
 		})
 
 		hint := "加密存储、出参恒为掩码；留空表示不修改"
@@ -67,27 +71,27 @@ func (s *uiState) providerDialog(c *gui.Context) {
 			hint = "新建供应商必须填写；加密存储、出参恒为掩码"
 		}
 		fieldWith(c, "上游密钥", hint, func() {
-			gui.TextInput(c, &s.formSecret).FillWidth().Placeholder(placeholder)
+			textField(c, &s.formSecret).FillWidth().Placeholder(placeholder)
 		})
 
 		fieldWith(c, "自定义 Header", "每行一个 “Key: Value”，随每次上游请求发送", func() {
-			gui.TextArea(c, &s.formHeaders).FillWidth().Height(72).
+			textAreaField(c, &s.formHeaders).FillWidth().Height(72).
 				Placeholder("x-custom: 1\nx-org: my-team")
 		})
 
 		enabled := s.formEnabled
 		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Toggle(c, &enabled, "启用该供应商")
+			components.Switch(c, &enabled, "启用该供应商")
 			if enabled != s.formEnabled {
 				s.formEnabled = enabled
 			}
 		})
 
 		gui.Row(c).FillWidth().Gap(spS).Justify(gui.End).Children(func() {
-			if gui.Button(c, "取消").Clicked() {
+			if secondaryButton(c, "取消").Clicked() {
 				s.closeProviderForm()
 			}
-			if gui.PrimaryButton(c, "保存").Clicked() {
+			if primaryButton(c, "保存").Clicked() {
 				s.saveProviderForm()
 			}
 		})
@@ -108,7 +112,9 @@ func (s *uiState) providerProtocolField(c *gui.Context) {
 		}
 		fieldWith(c, "协议", "决定适配器与上游请求格式", func() {
 			label := protocolLabel(s.formProtocol)
-			if gui.Select(c, &label, protocolLabels(providerProtocols)).FillWidth().Changed() {
+			protocolSel := selectField(c, "协议", &label, protocolLabels(providerProtocols))
+			protocolSel.Trigger.FillWidth()
+			if protocolSel.Trigger.Changed() {
 				s.formProtocol = protocolForLabel(label)
 			}
 		})
@@ -127,7 +133,9 @@ func (s *uiState) providerProtocolField(c *gui.Context) {
 		fieldWith(c, "协议", "可在 OpenAI Chat / Responses 之间切换", func() {
 			options := []string{protocolOpenAIChat, protocolOpenAIResponses}
 			label := protocolLabel(s.formProtocol)
-			if gui.Select(c, &label, protocolLabels(options)).FillWidth().Changed() {
+			protocolSel := selectField(c, "协议", &label, protocolLabels(options))
+			protocolSel.Trigger.FillWidth()
+			if protocolSel.Trigger.Changed() {
 				s.formProtocol = protocolForLabel(label)
 			}
 		})
@@ -175,7 +183,9 @@ func (s *uiState) reverseProxySelect(c *gui.Context) {
 			current = d.Label
 		}
 	}
-	if gui.Select(c, &current, labels).FillWidth().Changed() {
+	adapterSel := selectField(c, "适配器", &current, labels)
+	adapterSel.Trigger.FillWidth()
+	if adapterSel.Trigger.Changed() {
 		for _, d := range adapters {
 			if d.Label == current {
 				s.formKind = string(d.Kind)

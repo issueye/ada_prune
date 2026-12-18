@@ -91,7 +91,7 @@
 - **语言**：Go 1.27+
 - **存储**：SQLite（`modernc.org/sqlite`，纯 Go，无 CGO），失败降级内存
 - **HTTP**：标准库 `net/http` + `ServeMux`，无 Web 框架
-- **桌面**：[mygo](https://github.com/egoist/mygo) v0.7.4 原生 UI（Go 自绘）
+- **桌面**：[mygo](https://github.com/egoist/mygo) v0.10.0 + [Onevra](https://oneo-me.github.io/onevra/docs/components) v0.2026.19 原生 UI（Go 自绘）
 - **加密**：AES-256-GCM（`data/.secret.key`）
 - **交付**：桌面（`AdaPrune.exe`）与无头（`prune-server.exe`）两个单可执行文件
 

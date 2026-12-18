@@ -238,6 +238,7 @@ func TestRenderPages(t *testing.T) {
 	state.formProxy = "http://127.0.0.1:7890"
 	state.formHeaders = "x-org: my-team\nx-custom: 1"
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond) // let the Onevra dialog entrance settle
 	writePNG(t, tt, filepath.Join(out, "providers-form.png"))
 
 	// A field hint shown as a tooltip: hover the info icon past the delay.
@@ -249,6 +250,7 @@ func TestRenderPages(t *testing.T) {
 		tt.Advance(700 * time.Millisecond)
 	}
 	state.closeProviderForm()
+	tt.Advance(250 * time.Millisecond)
 
 	// The same form with the reverse-proxy group selected.
 	state.openNewProvider()
@@ -256,8 +258,10 @@ func TestRenderPages(t *testing.T) {
 	state.formName = "Command Code 主号"
 	state.formBaseURL = "https://api.commandcode.ai"
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 	writePNG(t, tt, filepath.Join(out, "providers-form-reverse.png"))
 	state.closeProviderForm()
+	tt.Advance(250 * time.Millisecond)
 
 	// The discovery dialog with a fetched catalogue: seed the rows directly so
 	// the render never touches the network.
@@ -274,8 +278,10 @@ func TestRenderPages(t *testing.T) {
 	}
 	state.discoverChecked = map[string]bool{"gpt-5.6-terra": true}
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 	writePNG(t, tt, filepath.Join(out, "models-discover.png"))
 	state.discoverOpen = false
+	tt.Advance(250 * time.Millisecond)
 
 	// The add and edit dialogs share one form: render both.
 	state.openModelForm()
@@ -288,13 +294,17 @@ func TestRenderPages(t *testing.T) {
 	state.modelFormOutputPrice = "1.5"
 	state.modelFormVision = true
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 	writePNG(t, tt, filepath.Join(out, "models-form.png"))
 	state.modelFormOpen = false
+	tt.Advance(250 * time.Millisecond)
 
 	state.openEditModel(0)
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 	writePNG(t, tt, filepath.Join(out, "models-edit.png"))
 	state.modelFormOpen = false
+	tt.Advance(250 * time.Millisecond)
 
 	// The route form with two members chained: the first checked sits on top.
 	state.page = "/route-models"
@@ -308,8 +318,10 @@ func TestRenderPages(t *testing.T) {
 		state.routeToggleMember(state.models[1].ID, true)
 	}
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 	writePNG(t, tt, filepath.Join(out, "route-form.png"))
 	state.routeFormOpen = false
+	tt.Advance(250 * time.Millisecond)
 
 	// The one-time token banner with its copy button; the token is fake.
 	state.page = "/keys"

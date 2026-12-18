@@ -421,14 +421,18 @@ func TestChatSendIconIsCentered(t *testing.T) {
 	}
 	img := tt.Image()
 
-	// The accent circle is the only blue ground in the composer; measuring
+	// The accent circle is the only accent ground in the composer; measuring
 	// against it, rather than the button's text bounds, is what makes this an
-	// icon-centring test.
+	// icon-centring test. The accent is read from the palette instead of a
+	// hard-coded hue, so a palette change cannot silently disable the test.
+	accent := appTheme(false).Accent
+	accentR, accentG, accentB := uint32(accent.R)*0x101, uint32(accent.G)*0x101, uint32(accent.B)*0x101
+	near := func(v, want uint32) bool { return v > want-0x400 && v < want+0x400 }
 	minX, maxX, minY, maxY := 1<<30, -1, 1<<30, -1
 	for y := int(button.Y) - 4; y <= int(button.Y+button.H)+4; y++ {
 		for x := int(button.X) - 4; x <= int(button.X+button.W)+4; x++ {
 			r, g, b, _ := img.At(x, y).RGBA()
-			if r < 0x5000 && g > 0x2800 && b > 0x6000 && b > g {
+			if near(r, accentR) && near(g, accentG) && near(b, accentB) {
 				if x < minX {
 					minX = x
 				}
@@ -450,13 +454,14 @@ func TestChatSendIconIsCentered(t *testing.T) {
 	circleX := float32(minX+maxX) / 2
 	circleY := float32(minY+maxY) / 2
 
-	// The white arrow inside the circle: anything lighter than the accent.
-	// The inner margin keeps the circle's antialiased rim out of the reading.
+	// The arrow inside the circle: the light glyph (AccentText) on the accent
+	// ground, read by relative brightness so it works for any accent hue. The
+	// inner margin keeps the circle's antialiased rim out of the reading.
 	iconMinX, iconMaxX, iconMinY, iconMaxY := 1<<30, -1, 1<<30, -1
 	for y := minY + 3; y <= maxY-3; y++ {
 		for x := minX + 3; x <= maxX-3; x++ {
-			r, _, _, _ := img.At(x, y).RGBA()
-			if r > 0x3c00 {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if r+g+b > 3*0x8000 {
 				if x < iconMinX {
 					iconMinX = x
 				}

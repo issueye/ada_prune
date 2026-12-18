@@ -12,7 +12,8 @@
 
 ## 1. 技术约束
 
-- **Go 自绘，无 webview、无前端构建**（`github.com/egoist/mygo` v0.7.4）；
+- **Go 自绘，无 webview、无前端构建**（`github.com/egoist/mygo` v0.10.0 +
+  [Onevra](https://oneo-me.github.io/onevra/docs/components) 组件库 v0.2026.19）；
 - **桌面壳在窗口创建前绑定网关端口**（`app.ListenScanning` + `go app.Serve`，
   退出时 `Shutdown`）：`app.New` 只准备不监听，壳负责接线；端口被占用时自动 +1
   重试（最多 20 个），状态条/托盘/引导卡一律展示**实际绑定地址**，端口漂移时 flash 提示；
@@ -128,7 +129,7 @@
 类型是接入方式徽标：`反代`（强调色）/ `API`（中性色），由适配器派生
 （`accessMode`：`command_code` → 反代，其余 → API），不入库、不可编辑。
 
-**新建 / 编辑弹窗**（`ui.Modal`，Esc 或点遮罩关闭）。新建先选**类型**，再在类型内选择。
+**新建 / 编辑弹窗**（Onevra `components.Dialog`，Esc 或点遮罩关闭）。新建先选**类型**，再在类型内选择。
 布局：名称与类型同行（编辑时无类型，名称独占一排；类型列宽 150，不小于
 下拉控件的 140 最小宽度，避免溢出弹窗）；**协议/适配器、BaseURL、
 网络代理、上游密钥、自定义 Header 各独占一排**，长字段有完整的输入宽度；
@@ -188,7 +189,7 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
 过滤：关键字（对外名 / 上游名），**本地过滤**——页面整表加载一次，
 输入即时过滤内存数据，不触发请求与 spinner。顶部操作：**添加模型** + **从上游拉取**。
 
-**添加弹窗**（`ui.Modal`，Esc / 点遮罩关闭）：
+**添加弹窗**（Onevra `components.Dialog`，Esc / 点遮罩关闭）：
 
 1. 供应商下拉（全部供应商，默认选中第一个）；
 2. 上游模型名与显示名（显示名留空取上游名）；
@@ -198,7 +199,7 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
    `{供应商名}/{上游名}`，上游协议取该供应商当前协议（无协议时回退
    `vendor_native`）；成功后关闭弹窗、flash 提示并刷新卡片网格。
 
-**发现弹窗**（`ui.Modal`，Esc / 点遮罩关闭）：
+**发现弹窗**（Onevra `components.Dialog`，Esc / 点遮罩关闭）：
 
 1. 供应商下拉：只列适配器 `Capabilities.ModelDiscovery=true` 的供应商；
 2. 「拉取模型列表」→ `admin.Service.DiscoverModels`（OpenAI 兼容适配器即
@@ -220,7 +221,7 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
   成员逐行列出 `供应商 · 对外模型 ID · P{优先级}`，成员停用时附「成员停用」药丸；
   底部是可路由 / 启停药丸；路由启用但成员全不可路由时给出原因提示；
 - **更多**：编辑 / 启用停用 / 删除；删除后成员关系随级联消失；
-- **新建 / 编辑弹窗**（`ui.Modal`）：路由模型 ID、备注、启停开关、策略（只读：
+- **新建 / 编辑弹窗**（Onevra `components.Dialog`）：路由模型 ID、备注、启停开关、策略（只读：
   新建为「优先级（主备）」，编辑沿用已存策略）、成员清单；
 - **成员清单**：列出**所有供应商的所有模型**（不分组、可滚动），每行复选框 +
   供应商名，勾选后出现优先级输入框（数字越大越先尝试）；提供「全选 / 清空」，
@@ -344,17 +345,26 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
 
 ## 4. 组件与设计语言
 
-基础组件见 `ui/components.go`；两个本项目新增组件见该文件末尾：
+基础组件见 `ui/components.go`。外观与交互语义优先用 Onevra 的官方控件
+（`github.com/oneo-me/onevra/source/components`），本项目只保留薄包装以统一变体、
+文案和尺寸：按钮、输入框、下拉、开关、复选、徽标、菜单、弹窗、页签、侧栏行都从
+Onevra 进入；MyGo 的 `ui.Table`、图表绘制、KPI 带与页面结构仍由本项目自绘。
 
 | 组件 | 用途 |
 | :--- | :--- |
-| `surface(children)` / `surfaceWidth(w, children)` | 无内边距面板（纸面 + 1px 发丝线，8 DIP 圆角，无投影）；定宽变体给侧栏式面板 |
+| `surface(children)` / `surfaceWidth(w, children)` | 无内边距面板（Onevra 暖纸 + 1px 发丝线，8 DIP 圆角，无投影）；定宽变体给侧栏式面板 |
 | `panelHeader(title, caption, actions)` / `panelBody` / `panelFooter` | 面板三段式：发丝线表头（标题 + 说明 + 右侧动作）、带内边距的主体、发丝线页脚 |
 | `dataRow(children)` / `dataRowLast` | 满宽列表行（上下 9 DIP、行间发丝线）；`Last` 去掉末条线 |
 | `card(children)` / `panel(title, children)` | 带内边距的内容面（表格外的整块内容） |
 | `kpiStrip(cells)` | 一整块表面 + 1px 间隙形成的发丝分隔指标带，窄窗均衡换行 |
-| `pill(text, fg, bg)` / `tag` / `outlineTag` / `capChip` / `facetChip` | 状态药丸（圆点 + 文字）/ 无圆点标签 / 描边标签 / 能力两态 chip / 可选 facet |
-| `statusDot(tone, label)` / `statusBadge(tone, label)` | 一个点 + tooltip 的紧凑状态 / 带底色文字的徽标 |
+| `pill(text, fg, bg)` / `tag` / `outlineTag` | `components.Badge` 的语义色映射：状态药丸 / 标签 / 等宽描边标签；选中行的药丸改用 `AccentText` 半透明底 |
+| `statusDot(tone, label)` / `statusBadge(tone, label)` | 一个点 + tooltip 的紧凑状态 / 带底色文字的 Badge |
+| `capChip` / `facetChip` | 能力两态 chip（✓/× + 文字）/ 可选 facet；模型能力筛选保留轻量自绘 |
+| `secondaryButton` / `primaryButton` / `outlineButton` | Onevra `components.Button` 的 Secondary / Primary / Outline 变体包装 |
+| `iconButton` / `primaryIconButton` / `dangerIconButton` / `ghostButton` / `linkButton` | Onevra 按钮变体 + Lucide 图标（`Label` 保留可访问名）；文字链接用 `ButtonLink` |
+| `glyphButton(svg, name, tip)` | Onevra `components.IconButton`（Plain）；名称同时是 tooltip 与可访问名 |
+| `textField` / `textAreaField` / `selectField` | Onevra `components.TextBox` / `components.Select` 包装（触发器和选项列表都带主题外观） |
+| `rowActions` | Onevra `components.IconButton`（省略号）+ `components.MenuButton` + `components.Menu` |
 | `emptyState` / `emptyPanel(glyph, …)` / `dashedAction` | 文案空态 / 虚线空态盘（图标 + 原因 + 动作）/ 虚线「再加一个」瓷砖 |
 | `noticeLine(tone, text)` / `warnLine(tone, text)` | 行内通知条 / 带图标的警示条（页面错误、表单错误、区块说明） |
 | `dialogHeader` / `dialogFooter` | 弹窗的标题行（标题 + 一句说明）与动作行（发丝线 + 右对齐按钮） |
@@ -362,42 +372,52 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
 | **`providerForm` / `modelDialog` / `routeDialog` / `keyDialog` / `discoverDialog`** | 五个写操作弹窗，共用 `dialogHeader` / `dialogFooter` / `fieldWith` |
 
 - 间距刻度 4 DIP；正文 13、标签 12、徽标 11（11 只给徽标与 kicker）；
-- **图标**：24×24 描边 SVG（`icons.go`，feather 风格，`currentColor` 随文字色，
-  `sync.OnceValue` 惰性解析）。侧栏导航项、命令面板条目、页头刷新与页面动作按钮
-  （新建 / 拉取 / 复制 / 刷新额度 / 创建）前置 12–13 px 图标；按钮内嵌图标用
-  `iconButton` / `primaryIconButton`（空标签 + Children，保留主题按钮外观），
-  只有图标的控件用 `glyphButton`（带 `Label` + `Tooltip`）；
+- **图标**：Onevra `icons/lucide` 的 Lucide 集合（`icons.go` 只做稳定命名包装；
+  `currentColor` 随文字色，共享 SVG 惰性解析）。侧栏、命令面板、页头与动作按钮同用
+  一套 24×24 描边；按钮内嵌图标用 `iconButton` / `primaryIconButton`（Onevra 空标签 +
+  Children，并补 `Label`），只有图标的控件用 `glyphButton`（`IconButton`，带名称）；
   图标为装饰件，读屏依靠旁边的文字标签；颜色统一走主题 `Success/Warning/Danger/TextMuted`；
 - 表格统一 `ui.Table` + 固定列宽（避免数字变化时抖动）；
+- **弹窗**：`components.Dialog` / `components.AlertDialog` 自带淡入缩放（180ms，遵循
+  Reduced Motion）、焦点陷阱与 Esc 关闭；删除/轮换确认的按钮结果由 `DialogResult` 给出；
+- **加载态**：`components.Spinner(SpinnerRing)`，带「加载中」可访问名；
 - 所有异步动作必须有 `loading` 与 `error` 两条路径，失败不吞错。
 
-### 4.1 「白纸 · 发丝线」设计 token（2026-12 全站重设计）
+### 4.1 Onevra 设计 token（2026-12 UI 优化）
 
-视觉系统唯一来源是 `ui/theme.go`。本版对齐参考项目
-`AstrLink/apps/desktop` 的设计语言：**白纸表面、发丝线分层、缄默的 navy 墨水、
-无投影**（浅色 / 深色同一结构，只换 token）。
+视觉系统唯一来源是 `ui/theme.go`：它直接取 `theme.Palette(dark)`（Onevra 的暖纸、
+暖炭与陶土强调色），只把控制台的 `FontSize` 固定回 13、`Spacing` 4、滚动条 8。浅色 /
+深色是同一结构，只换 token；与 Onevra 官方控件同源，所以手绘 chrome 不会出现第二套配色。
 
 | Token | 浅色 | 深色 | 用途 |
 | :--- | :--- | :--- | :--- |
-| Background（窗底） | `#F7F8FA` | `#131518` | 窗口底、导航轨 |
-| Surface（纸面） | `#FFFFFF` | `#1A1C20` | workspace 卡片 / 面板 / 表格 |
-| SurfaceHover | `#F4F5FA` | `#262A30` | 悬停面、内嵌价格带 |
-| SurfacePressed | `#EAECF2` | `#2C3037` | 按下态 |
-| Border（发丝线） | `#E5E7F0` | `#363C45` | 1px 分层；静态面不叠投影 |
-| Text / TextMuted | `#1A2A3D` / `#6B788C` | `#CBD0D8` / `#969EAA` | 正文 / 标签元信息 |
-| Accent（填充） | `#1D4D87` | `#3D5F8A` | 主按钮、选中行整行填充 |
-| AccentText | `#FFFFFF` | `#E4EBF4` | 填充之上的文字 |
-| `accentInk` | `#1D4D87` | `#91AFD4` | 可读的强调**墨水**：链接、选中图标 |
-| `accentWash` | `#E8F1FB` | `#273343` | 选中 chip、空状态图标底 |
-| Success / Warning / Danger | `#14724F` / `#8A6013` / `#A52C43` | `#99BFAC` / `#CFB58D` / `#D5A0A8` | 语义色 |
-| Info（信息蓝） | `#2A78D6` | `#8FB8F0` | 信息类 chip（流式 / SSE） |
+| Background（窗底） | `#FCFBF9` | `#211F1C` | 窗口底、导航轨 |
+| Surface（纸面） | `#FEFEFD` | `#2B2925` | workspace 卡片 / 面板 / 表格 |
+| SurfaceHover | `#ECEAE4` | `#36332E` | 悬停面、内嵌价格带 |
+| SurfacePressed | `#D9D7D2` | `#403C36` | 按下态 |
+| Border（发丝线） | `#DEDED5` | `#504B43` | 1px 分层；静态面不叠投影 |
+| Text / TextMuted | `#33332F` / `#72726A` | `#EEEAE2` / `#BDB6AA` | 正文 / 标签元信息 |
+| Accent（填充） | `#BD481B` | `#ED986E` | 主按钮、选中行整行填充 |
+| AccentText | `#FFFFFF` | `#291B14` | 填充之上的文字（深色主题用深字） |
+| `accentInk` | `Accent` 本身 | `Accent` 本身 | Onevra 已给深/浅两套可读的强调色：链接、选中图标 |
+| `accentWash` | `Background.Mix(Accent, .12)` | 同公式 | 选中 chip、空状态图标底、Badge accent 底 |
+| Success / Warning / Danger | `#059669` / `#B45309` / `#B4444C` | `#79BEA1` / `#E6B567` / `#E58F95` | 语义色 |
+| Radius | 8 | 8 | 控件圆角；弹窗面板 `Radius × 2` |
+| selection / focus | accent 22% / 55% | accent 24% / 80% | 选中文字底 / 焦点环 |
+
+派生色：`railActive = Text.Alpha(.10)`（选中侧栏行的中性洗色，与 Onevra `SidebarItem`
+一致）；`textSecondary = Text.Mix(TextMuted, .45)`；`textFaint = TextMuted.Alpha(.70)`；
+`infoTone = Accent`（Onevra 调色板的四个语义色里没有 info 槽，流式/SSE 信息 chip
+借用强调色，避免再引一套蓝）。
 
 **填充与墨水分开**：`ui.Table` 用 `Accent` 整行填充选中行，单元格必须用 `AccentText`，
-所以 `Accent` 必须深到能承载白字；单纯「读起来是强调色」的文字用 `accentInk`。
+浅色主题的 Accent 是陶土深色、AccentText 白；深色主题的 Accent 提亮、AccentText 反转为
+深砖色。选中行的文字、药丸都走 `rowColors` / `pillTone` 的 AccentText 分支。
 
 - **字阶（11px 下限，只给徽标与 kicker）**：KPI 数值 22、页头标题 14、卡片标题 13、
   正文 13、标签 12、徽标与表头说明 11（等宽用于 ID / 时间 / 金额 / 时长）；
-- **间距** 4 的倍数（4/8/12/16/24/32）；**圆角**：面板与 workspace 卡片 8、控件 5–6；
+- **间距** 4 的倍数（4/8/12/16/24/32）；**圆角**：面板与 workspace 卡片 8、Onevra 控件 8、
+  Onevra 弹窗面板 16；
 - **外壳**：自绘标题条（36px，只放命令面板入口与主题开关）→ 导航轨（铺在窗底上）
   + **workspace 纸卡**（右/下内缩 8px、8px 圆角、1px 发丝线，内含页头 + 页体 + 状态条）；
 - **组件族**（`ui/components.go`）：
@@ -405,26 +425,67 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
   - `panelHeader(title, caption, actions)` / `panelBody` / `panelFooter` —— 面板三段式；
   - `dataRow` —— 满宽列表行（上下 9px、行间发丝线），`dataRowLast` 去掉最后一条线；
   - `kpiStrip` —— **一整块表面 + 1px 间隙**形成发丝分隔的指标带（不再是一排独立卡片）；
-  - `statusBadge` / `pill`（圆点 + 文字）/ `tag` / `outlineTag` / `capChip` / `facetChip`；
+  - `statusBadge` / `pill` / `tag` / `outlineTag` → `components.Badge`；`capChip` / `facetChip`；
   - `statusDot`（一个点 + tooltip 承载理由）/ `sectionKicker`（小写字母间距的大写标签）/
     `noticeLine` / `warnLine` / `emptyPanel`（虚线空态盘）/ `dashedAction`；
 - **表格**：行高 44（两行主列 + 次行），主列 13/600 + 次行 11（展示名 / 对外 ID），
   数字列等宽右对齐；日志表 6 列（时间 / 模型 / 状态 / TTFT / 耗时 / 费用），
   端点、token、流式等细节留给右侧详情抽屉；表格在面板内滚动，翻页条始终可见；
-  选中行沿用 `ui.Table` 的「强调色整行填充 + 文字反白」，详情抽屉跟随选中行；
+  选中行沿用 `ui.Table` 的「强调色整行填充 + AccentText」，详情抽屉跟随选中行；
 - **KPI 带**：一整块表面，每格标签 12 / 数值 22 等宽 / 对比行 11 语义色；
   窄窗按**均衡行**换行（5 → 3+2、4 → 2+2、6 → 3+3），不会留下一个被拉长的单元格；
 - **页头**：紧凑单行（标题 14 + 副标题 12 + 右侧动作 + 刷新），不用大字报式 hero；
 - **侧栏** 200（折叠 56）：品牌在轨顶、分组标题 11、行高 30，选中行用中性 `railActive`
-  胶囊 + 加粗文字 + `accentInk` 图标（不做品牌色填充）；请求日志 / 供应商 / 模型 /
+  胶囊 + `accentInk` 图标（不做品牌色填充；展开态的行是 `components.SidebarItemWithSlots`，
+  折叠态保留 30px 自绘图标行）；请求日志 / 供应商 / 模型 /
   路由模型 的计数右对齐；底部是地址芯片 + 存储 / 运行时长；
 - **反馈分级**：成功 = 右下角 toast 3 秒自动消失；失败 = toast 常驻直到关闭
   （`uiState.flash`）；页面级错误用 `noticeLine`，字段级错误用 `settingsField` 的行内提示；
+- **页签**：用量统计的分组维度用 Onevra `components.Tabs`（`TabsHighlight`）；设置分类
+  仍用自绘的带计数左列表（需要竖向排布，Onevra Tabs 只横向）。
+- **弹窗动效**：Onevra `Dialog` 入场 180ms（淡入 + 0.96 scale + 8px 上移）；截图脚本在
+  打开后 `tt.Advance(250ms)` 等它 settle，关闭后也要推进一次让退场层消失再拍下一张；
+  `TestFieldHintShowsAsTooltip` 在悬停前同样等入场动画结束。
 - **响应式**：最小窗宽 720；视宽 <1000 时侧栏自动折叠为 56 图标轨道（用户偏好仍决定
   宽窗形态）、KPI 带均衡换行、总览 / 供应商 / 关于双列改单列；日志 <1360 隐藏右侧抽屉
-  （详情下移）、<1040 收成 时间 / 模型 / 状态 / 费用 四列；对话页 <1000 收起会话头的
+  （详情下移）、<1040 收成 时间 / 模型 / 状态 / 费用 四列；模型筛选行在 <1100 时拆成
+  「搜索 + 能力 facet」/「供应商 + 可路由计数」两行（此前 720 宽会把 facet 挤成省略号）；
+  对话页 <1000 收起会话头的
   模型 ID 与键盘提示、供应商名与上下文摘要。手机 393 稿与设计稿「下轮」项（账号用量、
   设备指纹、端点新建表单、日志服务端筛选、客户端密钥编辑）推迟。
+
+### 4.2 Onevra 接入范围（2026-12）
+
+参考 [Onevra Components](https://oneo-me.github.io/onevra/docs/components)，本轮把
+`github.com/oneo-me/onevra/source`（v0.2026.19）作为 UI 的组件与主题来源，并把
+`github.com/egoist/mygo` 从 v0.7.4 升到 v0.10.0（Onevra 要求）。选它的理由：与现有
+MyGo 原生界面同栈、无需 webview、纯 Go（依赖仍无 CGO），可以直接替换控件而不改数据层。
+
+| UI 需要 | 采用 | 说明 |
+| :--- | :--- | :--- |
+| 配色、圆角、语义色 | `theme.Palette(dark)` | 浅色暖纸 / 深色暖炭 / 陶土强调；`ui/theme.go` 只保留字号 13、Spacing 4、滚动条 8 |
+| 按钮 | `components.Button` 的 Primary/Secondary/Outline/Ghost/Link | 全部旧 `gui.Button` / `gui.PrimaryButton` 已替换（仅聊天发送圆形按钮保留自绘） |
+| 图标按钮 | `components.IconButton`（Plain / Compact） | 页头刷新、主题切换、行内 "更多"、路由成员上下移/移出、聊天折叠与清空 |
+| 文本输入 | `components.TextBox` | 单行 `textField` / 多行 `textAreaField`，沿用 MyGo 的 Placeholder/Lines/Label 链式属性 |
+| 下拉选择 | `components.Select` | `selectField`：Onevra 触发器 + 主题化 Popup 项；日志端点/状态/每页、模型筛选、供应商表单、设置日志级别、用量区间 |
+| 开关、复选 | `components.Switch` / `components.Checkbox` | 表单与实时刷新/聊天流式；聊天与页头用 Compact 开关 |
+| 徽标 | `components.Badge` | `pill`/`tag`/`outlineTag`/`statusBadge`/`countBadge` 统一用 Badge 的语义色，字号与内边距交给库 |
+| 菜单 | `components.MenuButton` + `components.Menu` | 行操作和聊天温度/最大 token 预设；菜单项 API 与原 `gui.Menu` 一致，删除项仍走确认 |
+| 弹窗 | `components.Dialog` / `components.AlertDialog` | 六个写操作弹窗 + 确认框；自带玻璃面板、焦点陷阱、Esc/遮罩关闭与 180ms 入场/退场 |
+| 页签 | `components.Tabs`（`TabsHighlight`） | 用量统计的按天/按模型/按供应商/按密钥 |
+| 侧栏行 | `components.SidebarItemWithSlots` | 展开态导航行（选中态 + leading 图标 + trailing 计数）；折叠轨保留自绘图标行 |
+| 加载态 | `components.Spinner`（`SpinnerRing`） | 页头刷新中、聊天等待上游、模型发现 |
+| 图标 | `icons/lucide` | `icons.go` 的 24 个图标改为 Lucide 访问器；主题图标按明暗返回 Moon/Sun |
+
+未交给 Onevra 的部分与原因：`ui.Table`（需要既有选中行整行 Accent 与列宽行为）、
+仪表带/柱状图/KPI 数字（产品化构图）、`noticeLine`/`emptyPanel` 等页面骨架
+（无对应 Onevra 组件）；`capChip` 与 `facetChip` 是轻量过滤片，保留自绘。它们都从
+同一套 Onevra token 取色，视觉上仍属于同一系统。
+
+行为变化：Dialog 有入场/退场动画，自动化测试在打开后要 `tt.Advance(250ms)` 再找小目标
+（`TestFieldHintShowsAsTooltip`）；`TestChatSendIconIsCentered` 改为从主题取 accent 色，
+不再硬编码蓝色；`TestSelectedRowPalette` 改用 `appTheme(false)` 并锁定 Onevra 调色板
+（新增 `TestAppThemeComesFromOnevra`）。数据面、API 契约与 `internal/` 无变化。
 
 ## 5. 状态与刷新
 
@@ -441,8 +502,8 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
 ### 5.1 表格操作列与详情面板（二次修订）
 
 **操作收进每行的下拉菜单。** 三个表格管理页（供应商 / 凭据 / 客户端密钥）
-的表格最后一列是固定的「操作」列，每行一个紧凑的 `ui.PopoverMenuButton`
-（标签「更多」，12px 字号 + 小内边距，不超过文本行高）。菜单由 mygo 画成
+的表格最后一列是固定的「操作」列，每行一个紧凑的 Onevra `IconButton`
+（省略号图标，可访问名「更多」）+ `MenuButton` 菜单。菜单由 Onevra Popover 画成
 窗口覆盖层，不占行内布局，因此不会撑高或裁剪行。模型页是卡片网格（§3.6），
 每张卡片底部放同样的「更多」下拉。
 
@@ -461,14 +522,15 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
 详情面板不再放操作按钮（避免与行内菜单重复），只展示状态与解释文字。
 
 **危险操作二次确认。** 删除供应商 / 模型 / 路由模型 / 凭据 / 客户端密钥，以及轮换
-客户端密钥，一律先弹 `ui.AlertDialog`（见 `ui/shell.go` 与 `ui/chrome.go`）：标题点名对象，正文写影响
+客户端密钥，一律先弹 Onevra `components.AlertDialog`（见 `ui/chrome.go`）：标题点名对象，正文写影响
 范围与「不可撤销」，按钮「取消 / <动作>」，默认焦点在确认键。Esc 或取消丢弃动作；
 服务端的删除守卫（启用模型、路由成员引用）仍会拦截并给出原因。
 
-**选中行的对比度。** `ui.Table` 选中行整行填充主题 `Accent`（饱和蓝），
+**选中行的对比度。** `ui.Table` 选中行整行填充主题 `Accent`（浅色暖陶土 / 深色浅陶土），
 单元格文字若仍用 `Text`/`TextMuted` 会看不清。因此单元格回调一律用
-`rowColors(c, selected)` 取色：选中行主/次文字都转为 `AccentText`（白），
-状态徽标用 `pillTone` 转为白字 + 半透明白底。日志页的状态色同理。
+`rowColors(c, selected)` 取色：选中行主/次文字都转为 `AccentText`（浅色主题白字、
+深色主题深字），状态 Badge 用 `pillTone` 转为 AccentText + 半透明 AccentText 底。
+日志页的状态色同理。
 
 ### 5.2 标题栏避让（实现后修订）
 

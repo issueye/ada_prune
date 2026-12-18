@@ -3,6 +3,7 @@ package ui
 import (
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/version"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // The rail's two widths: the full bar with its group titles and labels, and the
@@ -113,20 +114,41 @@ func (s *uiState) navRow(c *gui.Context, item navItem, folded bool) {
 	t := c.Theme()
 	selected := s.page == item.Path
 
+	if !folded {
+		// Onevra's sidebar item owns the selected face, the accessible
+		// selected state and Enter/Space activation. The leading icon keeps
+		// the console's quieter unselected tone; the trailing count stays
+		// right-aligned through the slot helper.
+		row := components.SidebarItemWithSlots(c, item.Label, selected,
+			func(cc *gui.Context, size float32) {
+				if item.Icon == nil {
+					return
+				}
+				tone := cc.Theme().TextMuted
+				if selected {
+					tone = accentInk(cc.Theme())
+				}
+				components.Icon(cc, item.Icon()).Size(size, size).TextColor(tone)
+			},
+			func(cc *gui.Context, size float32) {
+				if count := s.navCount(item.Path); count != "" {
+					components.Text(cc, count).FontSize(fsMicro).Font(monoFamily).
+						TextColor(cc.Theme().TextMuted).SingleLine()
+				}
+			})
+		if row.Clicked() {
+			s.page = item.Path
+		}
+		return
+	}
+
 	row := gui.Row(c.Key(item.Path)).Padding(0, 8).Height(30).Radius(5).
 		Gap(spS).AlignItems(gui.Center).Focusable().Cursor(gui.CursorPointer)
-	if folded {
-		row = row.Padding(0, 0).Justify(gui.Center)
-	}
+	row = row.Padding(0, 0).Justify(gui.Center)
 	if selected {
 		row.Background(railActive(t))
 	} else if row.Hovered() {
 		row.Background(t.SurfaceHover)
-	}
-
-	labelColor := textSecondary(t)
-	if selected {
-		labelColor = t.Text
 	}
 
 	row.Children(func() {
@@ -136,22 +158,7 @@ func (s *uiState) navRow(c *gui.Context, item navItem, folded bool) {
 				tone = accentInk(t)
 			}
 			icon := gui.Icon(c, item.Icon()).FontSize(15).TextColor(tone)
-			if folded {
-				icon.Label(item.Label).Tooltip(item.Label)
-			}
-		}
-		if !folded {
-			if selected {
-				gui.Text(c, item.Label).FontSize(fsBody).Bold().TextColor(labelColor).SingleLine().
-					Grow(1)
-			} else {
-				gui.Text(c, item.Label).FontSize(fsBody).TextColor(labelColor).SingleLine().
-					Grow(1)
-			}
-			if count := s.navCount(item.Path); count != "" {
-				gui.Text(c, count).FontSize(fsMicro).Font(monoFamily).
-					TextColor(t.TextMuted).SingleLine()
-			}
+			icon.Label(item.Label).Tooltip(item.Label)
 		}
 	})
 
@@ -222,11 +229,11 @@ func (s *uiState) sidebarToggle(c *gui.Context, folded bool) {
 	}
 	row.Children(func() {
 		if folded {
-			gui.Icon(c, iconChevronRight()).FontSize(15).TextColor(t.TextMuted).
+			gui.Icon(c, iconSidebarOpen()).FontSize(15).TextColor(t.TextMuted).
 				Label("展开侧栏").Tooltip("展开侧栏 (Ctrl+\\)")
 			return
 		}
-		gui.Icon(c, iconChevronLeft()).FontSize(15).TextColor(t.TextMuted)
+		gui.Icon(c, iconSidebarClose()).FontSize(15).TextColor(t.TextMuted)
 		gui.Text(c, "收起侧栏").FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
 	})
 	if row.Clicked() || row.Shortcut(0, gui.KeyEnter) || row.Shortcut(0, gui.KeySpace) {

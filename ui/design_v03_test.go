@@ -284,3 +284,34 @@ func TestNarrowWindowCompactsTables(t *testing.T) {
 		t.Fatal("the compact key table should keep its quota column")
 	}
 }
+
+// TestNarrowModelFiltersWrap pins the narrow model filter layout: at the
+// minimum window the search field and the provider select can no longer stay
+// on one line with the capability facets, so the row splits in two and every
+// facet keeps its full clickable width instead of collapsing to an ellipsis.
+func TestNarrowModelFiltersWrap(t *testing.T) {
+	state, tt := newTester(t)
+	seedDemoData(t, state)
+	tt.SetSize(720, 640)
+	state.page = "/models"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh models: %v", err)
+	}
+	tt.Frame()
+
+	for _, label := range []string{"全部 2", "流式 2", "工具 2", "视觉 1"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("model filter facet %q is missing at 720px; texts: %v", label, tt.Texts())
+		}
+		if r.W < 24 {
+			t.Fatalf("model filter facet %q collapsed to %.0fpx at 720px", label, r.W)
+		}
+	}
+	if _, ok := tt.Find("全部供应商"); !ok {
+		t.Fatal("the provider scope select is missing at 720px")
+	}
+	if _, ok := tt.Find("2 可路由 / 2"); !ok {
+		t.Fatal("the routable count is missing at 720px")
+	}
+}

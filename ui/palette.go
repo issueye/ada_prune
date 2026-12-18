@@ -27,7 +27,7 @@ func (s *uiState) paletteDialog(c *gui.Context) {
 		// immediately; Escape closes the palette (the modal clears the flag).
 		// The result count rides the search row, the way the design reads.
 		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.TextInput(c, &s.paletteQuery).FillWidth().AutoFocus().
+			textField(c, &s.paletteQuery).FillWidth().AutoFocus().
 				Placeholder("搜索页面或动作…")
 			items := s.paletteItems()
 			gui.Text(c, fmt.Sprintf("%d 个结果", len(items))).FontSize(fsMicro).

@@ -103,6 +103,7 @@ func TestTableRowActionsDropdown(t *testing.T) {
 func TestSelectedRowPalette(t *testing.T) {
 	var onPrimary, onSecondary, offPrimary, offSecondary, fg, bg gui.Color
 	tt := gui.NewTester(func(c *gui.Context) {
+		c.SetTheme(appTheme(false))
 		onPrimary, onSecondary = rowColors(c, true)
 		offPrimary, offSecondary = rowColors(c, false)
 		fg, bg = pillTone(c, true, c.Theme().Success)
@@ -110,7 +111,7 @@ func TestSelectedRowPalette(t *testing.T) {
 	}, 100, 100)
 	tt.Frame()
 
-	want := gui.LightTheme()
+	want := appTheme(false)
 	if onPrimary != want.AccentText || onSecondary != want.AccentText {
 		t.Fatalf("selected row colors = %v/%v, want AccentText %v", onPrimary, onSecondary, want.AccentText)
 	}

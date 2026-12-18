@@ -6,6 +6,7 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/admin"
 	"github.com/learningdog1/ada_prune/internal/store"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // credentialsPage lists upstream keys: one surface, one row per credential,
@@ -137,7 +138,7 @@ func (s *uiState) credentialsPage(c *gui.Context) {
 
 // credentialRowActions is the dropdown of one credential row.
 func (s *uiState) credentialRowActions(c *gui.Context, index int, entry store.Credential) {
-	rowActions(c, func(m *gui.Menu) {
+	rowActions(c, func(m *components.Menu) {
 		if m.Item("固定到路由首选项").Chosen() {
 			s.pinCredential(index)
 		}

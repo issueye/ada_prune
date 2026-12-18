@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/learningdog1/ada_prune/internal/admin"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // chatPage is the conversation test bench: providers and their models on the
@@ -160,11 +161,7 @@ func (s *uiState) chatProviderGroup(c *gui.Context, p admin.ProviderView) bool {
 		if len(models) > 0 {
 			// The arrow is the fold gesture; the name beside it chooses the
 			// provider. Keeping them separate stops a choice from folding it.
-			fold := gui.Button(c, "").Size(16, 16).Padding(0).Center()
-			fold.Children(func() {
-				gui.Icon(c, chevron).FontSize(fsLabel).TextColor(t.TextMuted)
-			})
-			fold.Label("折叠或展开 " + p.Name).Tooltip("折叠或展开 " + p.Name)
+			fold := components.IconButton(c, chevron, "折叠或展开 "+p.Name, components.IconButtonCompact)
 			arrowClicked = fold.Clicked()
 			if arrowClicked {
 				s.toggleChatFold(p.ID)
@@ -312,7 +309,7 @@ func (s *uiState) chatHead(c *gui.Context) {
 				MaxWidth(220).SingleLine().Tooltip(m.PublicName)
 		}
 		if s.chatSending {
-			gui.Spinner(c)
+			components.Spinner(c, components.SpinnerRing).Label("加载中")
 			if !compact {
 				gui.Text(c, "等待上游").FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
 			}
@@ -321,7 +318,7 @@ func (s *uiState) chatHead(c *gui.Context) {
 
 		model := s.chatSelectedModel()
 		stream := s.chatEffectiveStream(model)
-		toggle := gui.Toggle(c, &stream, "流式")
+		toggle := components.Switch(c, &stream, "流式", components.SwitchOptions{Compact: true})
 		if !s.chatCanStream(model) {
 			toggle.Disabled(true)
 		}
@@ -336,19 +333,21 @@ func (s *uiState) chatHead(c *gui.Context) {
 				TextColor(t.TextMuted).SingleLine()
 		}
 		if len(s.chatMessages) > 0 {
-			clear := gui.Button(c, "")
 			if compact {
-				clear.Padding(2, 6).Label("清空").Tooltip("清空会话").Children(func() {
-					gui.Icon(c, iconTrash()).FontSize(15).TextColor(t.TextMuted)
-				})
+				clear := components.IconButton(c, iconTrash(), "清空", components.IconButtonCompact)
+				if clear.Clicked() {
+					s.clearChat()
+				}
 			} else {
-				clear.Label("清空").Children(func() {
+				clear := components.Button(c, "", components.ButtonGhost).Label("清空").
+					Gap(t.Space(1.5))
+				clear.Children(func() {
 					buttonIcon(c, iconTrash())
-					gui.Text(c, "清空").SingleLine()
+					components.Text(c, "清空").SingleLine()
 				})
-			}
-			if clear.Clicked() {
-				s.clearChat()
+				if clear.Clicked() {
+					s.clearChat()
+				}
 			}
 		}
 	})
@@ -492,7 +491,7 @@ func (s *uiState) chatEmpty(c *gui.Context) {
 			gui.Row(c).Gap(spS).Wrap().Justify(gui.Center).Padding(spXS, 0).
 				Children(func() {
 					for _, prompt := range chatPrompts {
-						if gui.Button(c, prompt).FontSize(fsBody).Padding(4, 10).Clicked() {
+						if outlineButton(c, prompt).FontSize(fsBody).Clicked() {
 							s.chatDraft = prompt
 						}
 					}
@@ -857,20 +856,22 @@ func (s *uiState) chatSendControl(c *gui.Context, model *admin.ModelView) {
 // number, so a test turn stays one click and the value always reads the same.
 func (s *uiState) chatParamChips(c *gui.Context) {
 	tempLabel := "温度 " + chatTemperatureLabel(s.chatTemperature)
-	gui.PopoverMenuButton(c, tempLabel, func(menu *gui.Menu) {
+	components.MenuButton(c, components.Button(c, tempLabel, components.ButtonGhost).
+		FontSize(fsLabel), func(menu *components.Menu) {
 		for _, v := range []float64{0, 0.3, 0.7, 1} {
 			label := "温度 " + chatTemperatureLabel(v)
 			if menu.Item(label).Chosen() {
 				s.chatTemperature = v
 			}
 		}
-	}).FontSize(fsLabel).Padding(2, 6).Radius(6)
+	})
 
 	maxLabel := "最大 模型默认"
 	if s.chatMaxTokens > 0 {
 		maxLabel = "最大 " + fmtInt(int64(s.chatMaxTokens))
 	}
-	gui.PopoverMenuButton(c, maxLabel, func(menu *gui.Menu) {
+	components.MenuButton(c, components.Button(c, maxLabel, components.ButtonGhost).
+		FontSize(fsLabel), func(menu *components.Menu) {
 		if menu.Item("最大 模型默认").Chosen() {
 			s.chatMaxTokens = 0
 		}
@@ -879,7 +880,7 @@ func (s *uiState) chatParamChips(c *gui.Context) {
 				s.chatMaxTokens = v
 			}
 		}
-	}).FontSize(fsLabel).Padding(2, 6).Radius(6)
+	})
 }
 
 // chatContextMeter is what the next request will carry: how many messages and

@@ -7,6 +7,7 @@ import (
 
 	"github.com/learningdog1/ada_prune/internal/admin"
 	"github.com/learningdog1/ada_prune/internal/store"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // routeModelsPage aggregates models from several providers under one public
@@ -120,7 +121,7 @@ func (s *uiState) routeMemberRow(c *gui.Context, member store.RouteModelMember) 
 
 // routeActions is the dropdown of one route card.
 func (s *uiState) routeActions(c *gui.Context, index int, r store.RouteModel) {
-	rowActions(c, func(menu *gui.Menu) {
+	rowActions(c, func(menu *components.Menu) {
 		if menu.Item("编辑").Chosen() {
 			s.openEditRoute(index)
 		}
@@ -155,10 +156,10 @@ func (s *uiState) routeDialog(c *gui.Context) {
 		}
 
 		fieldWith(c, "路由模型 ID", "客户端在 model 字段回传这一整串；不能与已有模型 ID 重复", func() {
-			gui.TextInput(c, &s.routeFormName).FillWidth().Placeholder("例如 fast")
+			textField(c, &s.routeFormName).FillWidth().Placeholder("例如 fast")
 		})
 		fieldWith(c, "备注", "仅用于列表展示，可留空", func() {
-			gui.TextInput(c, &s.routeFormRemark).FillWidth()
+			textField(c, &s.routeFormRemark).FillWidth()
 		})
 
 		gui.Row(c).FillWidth().Gap(spL).AlignItems(gui.Center).Children(func() {
@@ -169,7 +170,7 @@ func (s *uiState) routeDialog(c *gui.Context) {
 			gui.Text(c, "策略").FontSize(fsLabel).TextColor(t.TextMuted)
 			gui.Text(c, label).FontSize(fsLabel).Bold()
 			enabled := s.routeFormEnabled
-			gui.Toggle(c, &enabled, "启用该路由模型")
+			components.Switch(c, &enabled, "启用该路由模型")
 			s.routeFormEnabled = enabled
 		})
 
@@ -180,7 +181,7 @@ func (s *uiState) routeDialog(c *gui.Context) {
 			hintIcon(c, "成员顺序", "越靠上越先尝试，失败自动切到下一个可用成员；优先级由位置自动派生")
 			tag(c, fmt.Sprintf("已选 %d", s.routeMemberCount()), accentInk(t), accentWash(t))
 			gui.Spacer(c)
-			if gui.Button(c, "清空").FontSize(fsMicro).Padding(1, 8).Clicked() {
+			if ghostButton(c, "清空").FontSize(fsMicro).Clicked() {
 				s.routeClearMembers()
 			}
 		})
@@ -205,7 +206,7 @@ func (s *uiState) routeDialog(c *gui.Context) {
 		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
 			gui.Text(c, "可选模型").FontSize(fsLabel).Bold()
 			gui.Spacer(c)
-			if gui.Button(c, "全选").FontSize(fsMicro).Padding(1, 8).Clicked() {
+			if ghostButton(c, "全选").FontSize(fsMicro).Clicked() {
 				s.routeSelectAll()
 			}
 		})
@@ -233,11 +234,11 @@ func (s *uiState) routeDialog(c *gui.Context) {
 		}
 
 		dialogFooter(c, func() {
-			if gui.Button(c, "取消").Clicked() {
+			if secondaryButton(c, "取消").Clicked() {
 				s.routeFormOpen = false
 				s.routeFormError = ""
 			}
-			save := gui.PrimaryButton(c, "保存")
+			save := primaryButton(c, "保存")
 			if len(s.models) == 0 || s.routeFormSaving {
 				save.Disabled(true)
 			}
@@ -268,33 +269,22 @@ func (s *uiState) routeChainRow(c *gui.Context, index int, modelID int64) {
 		if !draft.Enabled {
 			statusBadge(c, t.Warning, "成员停用")
 		}
-		up := gui.Button(c, "").Padding(1, 4)
-		up.Children(func() {
-			gui.Icon(c, iconChevronUp()).FontSize(fsLabel).TextColor(t.TextMuted).
-				Label("上移 " + m.PublicName)
-		})
+		up := components.IconButton(c, iconChevronUp(), "上移 "+m.PublicName, components.IconButtonCompact)
 		if index == 0 {
 			up.Disabled(true)
 		}
 		if up.Clicked() {
 			s.routeMoveMember(modelID, true)
 		}
-		down := gui.Button(c, "").Padding(1, 4)
-		down.Children(func() {
-			gui.Icon(c, iconChevronDown()).FontSize(fsLabel).TextColor(t.TextMuted).
-				Label("下移 " + m.PublicName)
-		})
+		down := components.IconButton(c, iconChevronDown(), "下移 "+m.PublicName, components.IconButtonCompact)
 		if index == len(s.routeFormOrder)-1 {
 			down.Disabled(true)
 		}
 		if down.Clicked() {
 			s.routeMoveMember(modelID, false)
 		}
-		remove := gui.Button(c, "").Padding(1, 4)
-		remove.Children(func() {
-			gui.Icon(c, iconClose()).FontSize(fsLabel).TextColor(t.Danger).
-				Label("移出 " + m.PublicName)
-		})
+		remove := components.IconButton(c, iconClose(), "移出 "+m.PublicName, components.IconButtonCompact).
+			TextColor(t.Danger)
 		if remove.Clicked() {
 			s.routeToggleMember(modelID, false)
 		}
@@ -310,7 +300,7 @@ func (s *uiState) routeMemberRowForm(c *gui.Context, m admin.ModelView, draft *r
 		// The prefix keeps the checkbox label distinct from the card's member
 		// text behind the modal; the page and the dialog can show the same id.
 		before := draft.Selected
-		gui.Checkbox(c, &draft.Selected, "选择 "+m.PublicName)
+		components.Checkbox(c, &draft.Selected, "选择 "+m.PublicName)
 		gui.Text(c, m.ProviderName).FontSize(fsMicro).TextColor(t.TextMuted).
 			Width(88).SingleLine()
 		if draft.Selected {

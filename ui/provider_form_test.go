@@ -135,6 +135,9 @@ func TestFieldHintShowsAsTooltip(t *testing.T) {
 	state, tt := newTester(t)
 	state.openNewProvider()
 	tt.Frame()
+	// The Onevra dialog settles its entrance (scale + fade) before the tiny
+	// hint icon is a stable hover target.
+	tt.Advance(250 * time.Millisecond)
 
 	const hint = "唯一，用于列表与模型默认对外名"
 	if tt.HasText(hint) {

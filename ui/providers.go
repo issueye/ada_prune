@@ -8,6 +8,7 @@ import (
 	"github.com/learningdog1/ada_prune/internal/admin"
 	"github.com/learningdog1/ada_prune/internal/gateway"
 	"github.com/learningdog1/ada_prune/internal/store"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // providersPage is the upstream list with its master-detail layout: the list on
@@ -158,7 +159,7 @@ func stateDot(c *gui.Context, p admin.ProviderView) {
 
 // providerRowActions is the dropdown of one provider row.
 func (s *uiState) providerRowActions(c *gui.Context, index int, p admin.ProviderView) {
-	rowActions(c, func(m *gui.Menu) {
+	rowActions(c, func(m *components.Menu) {
 		if m.Item("编辑").Chosen() {
 			s.openEditProvider(index)
 		}

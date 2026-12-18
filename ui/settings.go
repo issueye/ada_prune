@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	gui "github.com/egoist/mygo/ui"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // settingsPage edits the runtime configuration: the categories in a rail on the
@@ -192,7 +193,7 @@ func settingsField(c *gui.Context, label, hint string, control func(), err strin
 // settingsInput is the text control of a settings field: full width, mono for
 // numbers, and a danger border while its live check fails.
 func settingsInput(c *gui.Context, value *string, err string) gui.Element {
-	in := gui.TextInput(c, value).FillWidth()
+	in := textField(c, value).FillWidth()
 	if err != "" {
 		in = in.Border(1, c.Theme().Danger)
 	}
@@ -354,7 +355,7 @@ func (s *uiState) fieldMaxInflight(c *gui.Context) {
 
 func (s *uiState) fieldDefaultModel(c *gui.Context) {
 	settingsField(c, "默认模型", "请求未带 model 时使用；留空则要求显式指定", func() {
-		gui.TextInput(c, &s.defaultModel).FillWidth().
+		textField(c, &s.defaultModel).FillWidth().
 			Placeholder("例如 OpenAI 主号/gpt-5.6-luna")
 	}, "")
 }
@@ -370,7 +371,7 @@ func (s *uiState) fieldAllowAnonymous(c *gui.Context) {
 	checked := s.allowAnonymous
 	gui.Column(c).FillWidth().Gap(spXS).Children(func() {
 		fieldLabel(c, "允许匿名", "不带客户端密钥也能调用数据面；仅建议回环调试时开启")
-		gui.Toggle(c, &checked, "允许匿名请求")
+		components.Switch(c, &checked, "允许匿名请求")
 		s.allowAnonymous = checked
 		gui.Text(c, "仅建议回环调试时开启").FontSize(fsMicro).
 			TextColor(c.Theme().TextMuted)
@@ -394,7 +395,7 @@ func (s *uiState) fieldNonStreamIdle(c *gui.Context) {
 func (s *uiState) fieldLogLevel(c *gui.Context) {
 	settingsField(c, "级别", "debug / info / warn / error", func() {
 		levels := []string{"debug", "info", "warn", "error"}
-		gui.Select(c, &s.levelText, levels).FillWidth()
+		selectField(c, "级别", &s.levelText, levels).Trigger.FillWidth()
 	}, "")
 }
 
@@ -407,7 +408,7 @@ func (s *uiState) fieldRetention(c *gui.Context) {
 
 func (s *uiState) fieldLogFile(c *gui.Context) {
 	settingsField(c, "日志文件", "留空输出到标准错误；改动立即生效", func() {
-		gui.TextInput(c, &s.logFileText).FillWidth().Placeholder("留空 = stderr")
+		textField(c, &s.logFileText).FillWidth().Placeholder("留空 = stderr")
 	}, "")
 }
 

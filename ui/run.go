@@ -87,7 +87,7 @@ func Run() error {
 			// The view draws the title bar itself (see uiState.titleBar).
 			TitleBarStyle:   mygo.TitleBarHiddenInset,
 			TitleBarHeight:  44,
-			BackgroundColor: "#F1EFE8",
+			BackgroundColor: "#FCFBF9",
 			Content:         gui.View(state.view),
 		})
 		w.OnClose(func(e *mygo.CloseEvent) {

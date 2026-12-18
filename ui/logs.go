@@ -8,6 +8,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/store"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // logsPage lists recent calls with filters. The live-tail toggle lives in the
@@ -78,7 +79,9 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact,
 			endpoints := []string{"全部", "/v1/chat/completions", "/v1/responses",
 				"/v1/messages", "/ui/chat-test"}
 			selected := s.logEndpoint
-			if gui.Select(c, &selected, endpoints).Width(176).Changed() || selected != s.logEndpoint {
+			endpointSel := selectField(c, "端点", &selected, endpoints)
+			endpointSel.Trigger.Width(176)
+			if endpointSel.Trigger.Changed() || selected != s.logEndpoint {
 				s.logEndpoint = selected
 				s.logPage = 1
 				s.reload()
@@ -86,7 +89,9 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact,
 			gui.Text(c, "状态").FontSize(fsLabel).TextColor(t.TextMuted)
 			statuses := []string{"全部", "2xx", "4xx", "5xx"}
 			status := s.logStatus
-			if gui.Select(c, &status, statuses).Width(92).Changed() || status != s.logStatus {
+			statusSel := selectField(c, "状态", &status, statuses)
+			statusSel.Trigger.Width(92)
+			if statusSel.Trigger.Changed() || status != s.logStatus {
 				s.logStatus = status
 				s.logPage = 1
 				s.reload()
@@ -187,7 +192,7 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact,
 func (s *uiState) logPagerInline(c *gui.Context) {
 	t := c.Theme()
 	move := func(label string, target int, disabled bool) {
-		b := gui.Button(c, label).FontSize(fsMicro).Padding(0, 6)
+		b := components.Button(c, label, components.ButtonGhost).FontSize(fsMicro)
 		if disabled {
 			b.Disabled(true)
 		}
@@ -205,7 +210,9 @@ func (s *uiState) logPagerInline(c *gui.Context) {
 	gui.Spacer(c)
 	gui.Text(c, "每页").FontSize(fsMicro).TextColor(t.TextMuted)
 	size := strconv.Itoa(s.logPageSize)
-	if gui.Select(c, &size, logPageSizeOptions).Width(72).Changed() {
+	sizeSel := selectField(c, "每页", &size, logPageSizeOptions)
+	sizeSel.Trigger.Width(72)
+	if sizeSel.Trigger.Changed() {
 		if n, err := strconv.Atoi(size); err == nil {
 			s.setLogPageSize(n)
 		}
@@ -230,7 +237,9 @@ func (s *uiState) logPager(c *gui.Context) {
 			// The select speaks in strings; the state keeps the number. A new
 			// size reopens on page 1, the newest rows.
 			size := strconv.Itoa(s.logPageSize)
-			if gui.Select(c, &size, logPageSizeOptions).Width(76).Changed() {
+			sizeSel := selectField(c, "每页", &size, logPageSizeOptions)
+			sizeSel.Trigger.Width(76)
+			if sizeSel.Trigger.Changed() {
 				if n, err := strconv.Atoi(size); err == nil {
 					s.setLogPageSize(n)
 				}

@@ -7,6 +7,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/gateway"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // Spacing scale, in DIPs. The last step covers the page gutters.
@@ -170,33 +171,55 @@ func fieldLabel(c *gui.Context, label string, hint string) {
 
 // ---- status ----
 
-// pill is a status chip: a colored dot and its verdict. The dot is fixed —
-// color alone never carries a state, and the text always names it.
+// badgeTone maps the console's semantic tone to Onevra's Badge tone. The
+// badges used to carry a bespoke wash and dot; Onevra's Badge owns the wash,
+// hairline and type size now, so a status looks the same everywhere.
+func badgeTone(c *gui.Context, tone gui.Color) components.BadgeTone {
+	t := c.Theme()
+	switch tone {
+	case t.Success:
+		return components.BadgeSuccess
+	case t.Warning:
+		return components.BadgeWarning
+	case t.Danger:
+		return components.BadgeDanger
+	case t.Accent:
+		return components.BadgeAccent
+	}
+	return components.BadgeNeutral
+}
+
+// pill is a status chip: Onevra's Badge with the tone derived from the
+// semantic color. On an accent-filled table row the caller passes AccentText
+// as fg; the badge then turns to a translucent white chip so it stays readable.
+// The bg argument is retained at the call sites for the selected-row contract;
+// Onevra's Badge derives its own wash from the tone now.
 func pill(c *gui.Context, text string, fg, bg gui.Color) gui.Element {
-	return gui.Row(c).Padding(2, 7).Radius(4).Background(bg).Gap(5).
-		AlignItems(gui.Center).Children(func() {
-		gui.Box(c).Size(5, 5).Radius(3).Background(fg)
-		gui.Text(c, text).FontSize(fsMicro).TextColor(fg).SingleLine()
-	})
+	t := c.Theme()
+	if fg == t.AccentText {
+		b := components.Badge(c, text, components.BadgeOptions{Tone: components.BadgeNeutral})
+		return b.Background(t.AccentText.Alpha(0.18)).TextColor(t.AccentText).
+			BorderColor(t.AccentText.Alpha(0.24))
+	}
+	return components.Badge(c, text, components.BadgeOptions{Tone: badgeTone(c, fg)})
 }
 
 // tag is a quiet chip for something that is a label rather than a state: a
-// version, a count, a capability badge. No dot, no verdict color.
+// version, a count, a capability badge. No dot, no verdict color; its old
+// explicit background argument is superseded by the Badge tone, like pill.
 func tag(c *gui.Context, text string, fg, bg gui.Color) gui.Element {
-	return gui.Row(c).Padding(2, 7).Radius(4).Background(bg).AlignItems(gui.Center).
-		Children(func() {
-			gui.Text(c, text).FontSize(fsMicro).TextColor(fg).SingleLine()
-		})
+	b := components.Badge(c, text, components.BadgeOptions{Tone: badgeTone(c, fg)})
+	if fg == textSecondary(c.Theme()) || fg == c.Theme().TextMuted {
+		b.TextColor(fg)
+	}
+	return b
 }
 
 // outlineTag is a tag with a hairline instead of a fill: the quietest chip in
 // the system, for a protocol name or a count that must not read as a state.
 func outlineTag(c *gui.Context, text string, fg gui.Color) gui.Element {
-	t := c.Theme()
-	return gui.Row(c).Padding(2, 7).Radius(4).Border(1, t.Border).AlignItems(gui.Center).
-		Children(func() {
-			gui.Text(c, text).FontSize(fsMicro).Font(monoFamily).TextColor(fg).SingleLine()
-		})
+	return components.Badge(c, text, components.BadgeOptions{Tone: components.BadgeNeutral}).
+		Font(monoFamily).TextColor(fg)
 }
 
 // statusBadge is the tone + label chip used across detail panels: a wash of
@@ -356,12 +379,8 @@ func facetChip(c *gui.Context, label string, active bool) bool {
 
 // countBadge is the small number beside a title: how much the surface holds.
 func countBadge(c *gui.Context, text string) {
-	t := c.Theme()
-	gui.Row(c).Padding(0, 6).Radius(4).Background(t.SurfaceHover).
-		AlignItems(gui.Center).Children(func() {
-		gui.Text(c, text).FontSize(fsMicro).Font(monoFamily).
-			TextColor(t.TextMuted).SingleLine()
-	})
+	components.Badge(c, text, components.BadgeOptions{Tone: components.BadgeNeutral}).
+		Font(monoFamily).TextColor(c.Theme().TextMuted)
 }
 
 // ---- rows and text ----
@@ -379,8 +398,9 @@ func rowColors(c *gui.Context, selected bool) (primary, secondary gui.Color) {
 
 // rowActions is the compact menu trigger of a table's action column. The menu
 // is drawn as a window overlay, so it never changes the row's height.
-func rowActions(c *gui.Context, build func(m *gui.Menu)) {
-	gui.PopoverMenuButton(c, "更多", build).FontSize(fsLabel).Padding(1, 6)
+func rowActions(c *gui.Context, build func(m *components.Menu)) {
+	more := components.IconButton(c, iconMore(), "更多", components.IconButtonPlain)
+	components.MenuButton(c, more, build)
 }
 
 // infoRow is a label/value line in a detail panel. Long values truncate, so
@@ -419,26 +439,69 @@ func detailField(c *gui.Context, label, value string) {
 	})
 }
 
-// linkButton is a quiet in-page link: accent ink with a chevron. The text
-// itself is the accessible name, so the chevron stays unlabeled.
+// linkButton is Onevra's quiet inline link: accent ink, underlined on hover.
+// The text itself is the accessible name.
 func linkButton(c *gui.Context, label string) gui.Element {
-	t := c.Theme()
-	b := gui.Row(c).Gap(2).AlignItems(gui.Center).Padding(1, 4).Radius(4).
-		Cursor(gui.CursorPointer)
-	b.Children(func() {
-		gui.Text(c, label).FontSize(fsLabel).TextColor(accentInk(t)).SingleLine()
-		gui.Icon(c, iconChevronRight()).FontSize(11).TextColor(accentInk(t))
-	})
-	return b
+	return components.Button(c, label, components.ButtonLink)
 }
 
 // ghostButton is a button with no face until hovered: the trailing action of a
 // card header, where a filled control would out-shout the content.
 func ghostButton(c *gui.Context, label string) gui.Element {
-	return gui.Button(c, label).FontSize(fsLabel).Padding(1, 8)
+	return components.Button(c, label, components.ButtonGhost).FontSize(fsLabel)
 }
 
 // ---- buttons with a glyph ----
+
+// secondaryButton and primaryButton are the two Onevra weights the console
+// uses: a bordered quiet action for everything beside the page's main move,
+// and the accent-filled action for the move itself. Wrapping the library call
+// keeps the variant choice in one place so no page falls back to MyGo's
+// pre-Onevra button face by accident.
+func secondaryButton(c *gui.Context, label string) gui.Element {
+	return components.Button(c, label, components.ButtonSecondary)
+}
+
+func primaryButton(c *gui.Context, label string) gui.Element {
+	return components.Button(c, label, components.ButtonPrimary)
+}
+
+func outlineButton(c *gui.Context, label string) gui.Element {
+	return components.Button(c, label, components.ButtonOutline)
+}
+
+// textField and textAreaField are Onevra's TextBox: the same focused-border
+// treatment whether a form is one line or a block of headers/JSON. Callers
+// chain the usual MyGo input properties (Placeholder, Password, Lines) and
+// read the bound value after the build pass.
+func textField(c *gui.Context, value *string) gui.Element {
+	return components.TextBox(c, value, components.TextBoxOptions{})
+}
+
+func textAreaField(c *gui.Context, value *string) gui.Element {
+	return components.TextBox(c, value, components.TextBoxOptions{Multiline: true})
+}
+
+// selectField builds Onevra's drop-down from plain string options: the trigger
+// shows the current value, the popup lists every option with the library's
+// themed item face. It returns the parts so the caller can size the trigger or
+// read Trigger.Changed after the pick.
+func selectField(c *gui.Context, label string, selected *string, options []string) *components.SelectParts[string] {
+	sel := components.Select(c, selected)
+	sel.Trigger.Label(label)
+	sel.Trigger.Children(func() {
+		components.Text(c, *selected).SingleLine()
+	})
+	sel.Popup(func(panel gui.Element) {
+		for _, option := range options {
+			item := sel.Item(option)
+			item.Children(func() {
+				components.Text(c, option).SingleLine()
+			})
+		}
+	})
+	return sel
+}
 
 // buttonIcon sizes the leading glyph of a button: one step above its label.
 // The icon inherits the button's text color, so it follows hover and primary.
@@ -450,38 +513,48 @@ func buttonIcon(c *gui.Context, svg *gui.SVG) {
 // children keeps the theme's button look and adds the glyph; Clicked works as
 // on any button.
 func iconButton(c *gui.Context, svg *gui.SVG, label string) gui.Element {
-	return gui.Button(c, "").Children(func() {
+	b := components.Button(c, "", components.ButtonOutline).Label(label).Gap(c.Theme().Space(1.5))
+	b.Children(func() {
 		buttonIcon(c, svg)
 		gui.Text(c, label).SingleLine()
 	})
+	return b
 }
 
 // primaryIconButton is the accent-colored counterpart of iconButton.
 func primaryIconButton(c *gui.Context, svg *gui.SVG, label string) gui.Element {
-	return gui.PrimaryButton(c, "").Children(func() {
+	b := components.Button(c, "", components.ButtonPrimary).Label(label).Gap(c.Theme().Space(1.5))
+	b.Children(func() {
 		buttonIcon(c, svg)
 		gui.Text(c, label).SingleLine()
 	})
+	return b
 }
 
 // dangerIconButton is the destructive counterpart of iconButton: a danger-tinted
 // button for the one action that names what it removes.
 func dangerIconButton(c *gui.Context, svg *gui.SVG, label string) gui.Element {
 	t := c.Theme()
-	return gui.Button(c, "").TextColor(t.Danger).Children(func() {
+	b := components.Button(c, "", components.ButtonOutline).Label(label).
+		TextColor(t.Danger).BorderColor(t.Danger.Alpha(0.45)).Gap(t.Space(1.5))
+	b.Children(func() {
 		buttonIcon(c, svg)
 		gui.Text(c, label).SingleLine()
 	})
+	return b
 }
 
 // glyphButton is an icon-only control: no label in the layout, named for
 // assistive technology and explained on rest.
 func glyphButton(c *gui.Context, svg *gui.SVG, name, tip string) gui.Element {
-	b := gui.Button(c, "").Padding(1, 5)
-	b.Children(func() {
-		gui.Icon(c, svg).FontSize(fsBody).TextColor(c.Theme().TextMuted)
-	})
-	return b.Label(name).Tooltip(tip)
+	// Onevra's IconButton names the control for assistive technology and
+	// shows that name as its tooltip. A longer tip stays on the element as
+	// its description, which the screen reader reads after the name.
+	b := components.IconButton(c, svg, name, components.IconButtonPlain)
+	if tip != "" && tip != name {
+		b.Description(tip)
+	}
+	return b
 }
 
 // ---- instruments ----
@@ -823,7 +896,7 @@ func dashedAction(c *gui.Context, label, sub string, fn func()) {
 func pager(c *gui.Context, page, pages int, hint string, trailing func(), onMove func(int)) {
 	t := c.Theme()
 	move := func(label string, target int, disabled bool) {
-		b := gui.Button(c, label).FontSize(fsLabel).Padding(1, 8)
+		b := components.Button(c, label, components.ButtonSecondary).FontSize(fsLabel)
 		if disabled {
 			b.Disabled(true)
 		}

@@ -6,6 +6,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/admin"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // modelsPage shows callable models as a card grid: every card carries the
@@ -26,17 +27,21 @@ func (s *uiState) modelsPage(c *gui.Context) {
 		}
 
 		// The filter row: a search field, capability facets with their
-		// whole-set counts, the provider scope, then the reading.
-		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+		// whole-set counts, the provider scope, then the reading. A narrow
+		// window (folded rail) splits it into search/facets and scope/count,
+		// so the fixed-width search and select never squeeze the facets out.
+		searchFilter := func() {
 			gui.Icon(c, iconSearch()).FontSize(fsLabel).TextColor(t.TextMuted)
 			// The catalogue is already in memory; filtering stays local, so
 			// typing never round-trips to the store or shows a spinner.
 			query := s.modelQuery
-			if gui.TextInput(c, &query).Width(220).
+			if textField(c, &query).Width(220).
 				Placeholder("对外 ID 或上游名").Changed() {
 				s.modelQuery = query
 				s.filterModels()
 			}
+		}
+		facetFilter := func() {
 			// Capability facets with their whole-set counts.
 			facets := []string{"全部", "流式", "工具", "视觉"}
 			for _, facet := range facets {
@@ -45,6 +50,8 @@ func (s *uiState) modelsPage(c *gui.Context) {
 					s.filterModels()
 				}
 			}
+		}
+		scopeFilter := func() {
 			// Provider scope.
 			names := []string{"全部供应商"}
 			ids := []int64{0}
@@ -53,7 +60,9 @@ func (s *uiState) modelsPage(c *gui.Context) {
 				ids = append(ids, p.ID)
 			}
 			selected := s.modelProviderName(ids)
-			if gui.Select(c, &selected, names).Width(160).Changed() {
+			providerSel := selectField(c, "供应商", &selected, names)
+			providerSel.Trigger.Width(160)
+			if providerSel.Trigger.Changed() {
 				for i, name := range names {
 					if name == selected {
 						s.modelProviderFilter = ids[i]
@@ -61,9 +70,30 @@ func (s *uiState) modelsPage(c *gui.Context) {
 				}
 				s.filterModels()
 			}
+		}
+		filterCount := func() {
 			gui.Spacer(c)
 			countBadge(c, fmt.Sprintf("%d 可路由 / %d", routable, len(rows)))
-		})
+		}
+		if w, _ := c.Size(); w >= 1100 {
+			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+				searchFilter()
+				facetFilter()
+				scopeFilter()
+				filterCount()
+			})
+		} else {
+			gui.Column(c).FillWidth().Gap(spS).Children(func() {
+				gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+					searchFilter()
+					facetFilter()
+				})
+				gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+					scopeFilter()
+					filterCount()
+				})
+			})
+		}
 
 		if len(rows) == 0 {
 			surface(c, func() {
@@ -243,7 +273,7 @@ func (s *uiState) modelMemberCount(modelID int64) int {
 
 // modelActions is the dropdown of one model card.
 func (s *uiState) modelActions(c *gui.Context, index int, m admin.ModelView) {
-	rowActions(c, func(menu *gui.Menu) {
+	rowActions(c, func(menu *components.Menu) {
 		if menu.Item("复制对外 ID").Chosen() {
 			c.WriteClipboard(m.PublicName)
 			s.flash("已复制到剪贴板", false)
@@ -293,7 +323,9 @@ func (s *uiState) modelDialog(c *gui.Context) {
 							for _, p := range s.providers {
 								names = append(names, p.Name)
 							}
-							if gui.Select(c, &label, names).FillWidth().Changed() {
+							providerSel := selectField(c, "供应商", &label, names)
+							providerSel.Trigger.FillWidth()
+							if providerSel.Trigger.Changed() {
 								for _, p := range s.providers {
 									if p.Name == label {
 										s.modelFormProviderID = p.ID
@@ -316,11 +348,11 @@ func (s *uiState) modelDialog(c *gui.Context) {
 			})
 
 			fieldWith(c, "上游模型名", "上游请求里的 model 值", func() {
-				gui.TextInput(c, &s.modelFormUpstream).FillWidth().
+				textField(c, &s.modelFormUpstream).FillWidth().
 					Placeholder("例如 deepseek/deepseek-v4-flash")
 			})
 			fieldWith(c, "显示名", "仅用于列表展示，留空取上游名", func() {
-				gui.TextInput(c, &s.modelFormDisplay).FillWidth()
+				textField(c, &s.modelFormDisplay).FillWidth()
 			})
 			fieldWith(c, "对外模型 ID", "客户端在请求的 model 字段回传这一整串", func() {
 				gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
@@ -344,13 +376,13 @@ func (s *uiState) modelDialog(c *gui.Context) {
 			gui.Row(c).Gap(spM).Children(func() {
 				gui.Column(c).Grow(1).Children(func() {
 					fieldWith(c, "上下文", "上下文窗口 token 数", func() {
-						gui.TextInput(c, &s.modelFormContext).FillWidth().
+						textField(c, &s.modelFormContext).FillWidth().
 							Placeholder("例如 128000")
 					})
 				})
 				gui.Column(c).Grow(1).Children(func() {
 					fieldWith(c, "最大输出", "单次生成上限 token 数", func() {
-						gui.TextInput(c, &s.modelFormMaxTokens).FillWidth().
+						textField(c, &s.modelFormMaxTokens).FillWidth().
 							Placeholder("例如 64000")
 					})
 				})
@@ -359,19 +391,19 @@ func (s *uiState) modelDialog(c *gui.Context) {
 			gui.Row(c).Gap(spM).Children(func() {
 				gui.Column(c).Grow(1).Children(func() {
 					fieldWith(c, "输入价格", "每百万 token，美元", func() {
-						gui.TextInput(c, &s.modelFormInputPrice).FillWidth().
+						textField(c, &s.modelFormInputPrice).FillWidth().
 							Placeholder("例如 0.5")
 					})
 				})
 				gui.Column(c).Grow(1).Children(func() {
 					fieldWith(c, "缓存价格", "命中缓存的输入价格，每百万 token", func() {
-						gui.TextInput(c, &s.modelFormCachePrice).FillWidth().
+						textField(c, &s.modelFormCachePrice).FillWidth().
 							Placeholder("例如 0.1")
 					})
 				})
 				gui.Column(c).Grow(1).Children(func() {
 					fieldWith(c, "输出价格", "每百万 token，美元", func() {
-						gui.TextInput(c, &s.modelFormOutputPrice).FillWidth().
+						textField(c, &s.modelFormOutputPrice).FillWidth().
 							Placeholder("例如 1.5")
 					})
 				})
@@ -379,25 +411,25 @@ func (s *uiState) modelDialog(c *gui.Context) {
 
 			gui.Row(c).FillWidth().Gap(spL).AlignItems(gui.Center).Children(func() {
 				vision := s.modelFormVision
-				gui.Checkbox(c, &vision, "支持识图（视觉）")
+				components.Checkbox(c, &vision, "支持识图（视觉）")
 				s.modelFormVision = vision
 
 				tools := s.modelFormTools
-				gui.Checkbox(c, &tools, "支持工具调用")
+				components.Checkbox(c, &tools, "支持工具调用")
 				s.modelFormTools = tools
 
 				enabled := s.modelFormEnabled
-				gui.Toggle(c, &enabled, "启用该模型")
+				components.Switch(c, &enabled, "启用该模型")
 				s.modelFormEnabled = enabled
 			})
 		}
 
 		dialogFooter(c, func() {
-			if gui.Button(c, "取消").Clicked() {
+			if secondaryButton(c, "取消").Clicked() {
 				s.modelFormOpen = false
 				s.modelFormError = ""
 			}
-			save := gui.PrimaryButton(c, "保存")
+			save := primaryButton(c, "保存")
 			if len(s.providers) == 0 || s.modelFormSaving {
 				save.Disabled(true)
 			}
@@ -431,7 +463,9 @@ func (s *uiState) discoverDialog(c *gui.Context) {
 			}
 			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
 				label := current
-				if gui.Select(c, &label, names).Width(260).Changed() {
+				discoverSel := selectField(c, "供应商", &label, names)
+				discoverSel.Trigger.Width(260)
+				if discoverSel.Trigger.Changed() {
 					for _, p := range options {
 						if p.Name == label {
 							s.discoverProviderID = p.ID
@@ -452,7 +486,7 @@ func (s *uiState) discoverDialog(c *gui.Context) {
 
 		if s.discoverLoading {
 			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-				gui.Spinner(c)
+				components.Spinner(c, components.SpinnerRing).Label("加载中")
 				gui.Text(c, "正在拉取模型目录…").FontSize(fsLabel).TextColor(t.TextMuted)
 			})
 		}
@@ -476,7 +510,7 @@ func (s *uiState) discoverDialog(c *gui.Context) {
 			if importBtn.Clicked() {
 				s.importDiscovered()
 			}
-			if gui.Button(c, "关闭").Clicked() {
+			if secondaryButton(c, "关闭").Clicked() {
 				s.discoverOpen = false
 			}
 		})
@@ -501,7 +535,7 @@ func (s *uiState) discoverList(c *gui.Context) {
 	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
 		if importable > 0 {
 			checked := all
-			gui.Checkbox(c, &checked, "全选")
+			components.Checkbox(c, &checked, "全选")
 			if checked != all {
 				for _, r := range s.discoverRows {
 					if !r.Exists {
@@ -523,7 +557,7 @@ func (s *uiState) discoverList(c *gui.Context) {
 					if r.Exists {
 						row := dataRow(c, func() {
 							checked := false
-							gui.Checkbox(c, &checked, name).Disabled(true)
+							components.Checkbox(c, &checked, name).Disabled(true)
 							gui.Spacer(c)
 							tag(c, "已导入", t.TextMuted, t.SurfaceHover)
 						})
@@ -534,7 +568,7 @@ func (s *uiState) discoverList(c *gui.Context) {
 					}
 					checked := s.discoverChecked[name]
 					row := dataRow(c, func() {
-						gui.Checkbox(c, &checked, name)
+						components.Checkbox(c, &checked, name)
 						// 预览导入后的对外名：供应商/上游名。
 						gui.Text(c, providerName+"/"+name).FontSize(fsMicro).
 							Font(monoFamily).TextColor(t.TextMuted).SingleLine().

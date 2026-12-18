@@ -6,6 +6,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/store"
+	components "github.com/oneo-me/onevra/source/components"
 )
 
 // usageRangeOptions are the time windows the range select offers, display
@@ -34,16 +35,25 @@ func (s *uiState) usagePage(c *gui.Context) {
 		// on the right — both re-fetch, since the window bounds summary,
 		// trend and table alike.
 		gui.Row(c).FillWidth().Gap(2).AlignItems(gui.Center).Children(func() {
-			for _, g := range usageGroupOptions {
-				if facetChip(c, g.Label, s.usageGroup == g.Value) {
-					s.usageGroup = g.Value
-					s.reload()
+			labels := make([]string, len(usageGroupOptions))
+			groupIndex := 0
+			for i, g := range usageGroupOptions {
+				labels[i] = g.Label
+				if s.usageGroup == g.Value {
+					groupIndex = i
 				}
+			}
+			tabs := components.Tabs(c, &groupIndex, components.TabsHighlight, labels...)
+			if tabs.List.Changed() {
+				s.usageGroup = usageGroupOptions[groupIndex].Value
+				s.reload()
 			}
 			gui.Spacer(c)
 			gui.Text(c, "区间").FontSize(fsLabel).TextColor(t.TextMuted)
 			selected := usageRangeLabel(s.usageRange)
-			if gui.Select(c, &selected, usageRangeOptions).Width(112).Changed() {
+			rangeSel := selectField(c, "区间", &selected, usageRangeOptions)
+			rangeSel.Trigger.Width(112)
+			if rangeSel.Trigger.Changed() {
 				for i, label := range usageRangeOptions {
 					if label == selected {
 						s.usageRange = usageRangeValues[i]
