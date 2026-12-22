@@ -834,3 +834,20 @@ P14 之后在 1280×860 / 1000×700 / 720×640 做第二轮 UI 评审，完整�
 
 验证：`gofmt -l .`、`go vet ./...`、`go test ./...`、`RENDER_UI=1` 重新渲染逐张确认。
 契约影响：无（仅 `ui/` 与文档）。
+
+### P16 · 对话测试专项评审与优化（2026-12）
+
+`/chat` 全状态评审（详见 [08 §11](08-ui-ux-review.md)）：
+
+- 输入框改用 Onevra `chat.GlassComposer`（参考 Onevra chat 文档）：玻璃卡面、
+  Accessory / Trailing / Footer 插槽、`ContextMeter` 环形水位与「发送消息 / 停止生成」
+  文字胶囊；运行中仍有草稿时发送会取消当前轮并自动发出新草稿（08 §12）；
+- 发送前快照温度 / max_tokens 等采样参数，在途请求不再被后续 chip 修改影响；
+- 无模型时禁用输入框、改占位文案并隐藏 Enter 发送提示（输入框此前仍可编辑，Enter 被吞）；
+- 模型行统一留出 3px 强调条槽位，选中不再把文字顶歪 11px；
+- 选择器 footer 的价格标明「输入 / 输出 · 每百万」并补 Tooltip；
+- 发送中点「清空」立即取消并释放 sending/cancel；迟到的旧 `chatFinish` 不再影响新一轮；
+- 修正渲染 fixture 的 `InContext`（成功两轮计入上下文）；补三条回归测试。
+
+验证：`gofmt -l .`、`go vet ./...`、`go test ./...`、`RENDER_UI=1` 截图重生成。
+契约影响：无（仅 `ui/` 与文档）。

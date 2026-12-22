@@ -100,7 +100,7 @@ func TestRenderPages(t *testing.T) {
 	}
 	if model := state.chatSelectedModel(); model != nil {
 		state.chatMessages = []chatMessage{
-			{ID: 1, Role: "user", Text: "用一句话介绍一下你自己，并说明你支持流式输出。", Started: time.Now().Add(-3 * time.Minute)},
+			{ID: 1, Role: "user", InContext: true, Text: "用一句话介绍一下你自己，并说明你支持流式输出。", Started: time.Now().Add(-3 * time.Minute)},
 			{
 				ID: 2, Role: "assistant", InContext: true, Stream: true,
 				Text: "我是 **AdaPrune 网关**，这一页用来验证上游连通、流式首字与 token 计费。" +

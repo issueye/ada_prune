@@ -283,18 +283,26 @@ API 类的协议与适配器映射由网关决定，界面不暴露 kind：
   窄窗（按聊天栏实际可用宽度判定，选择器展开时更早触发）自动收起会话头的标题、
   轮次、模型 ID 与键盘提示，清空收成图标，回答头只留模型名（供应商名让位），
   复制 / 重试收成图标；发送中键盘提示让位给等待状态；
-- **输入卡片**：顶部是 `供应商 / 模型` 芯片 + **温度 / 最大 tokens** 两个下拉 chip
-  （温度 0 / 0.3 / 0.7 / 1，最大 模型默认 / 1K / 2K / 4K / 8K），宽窗右侧再给
-  一条上下文读数：`上下文 N 条 · 约 T / 128K tokens` 加一条 3px 水位条（按最近一次响应
-  实测的输入 + 输出估算，含此前成功完成的轮次）；中间是带发丝线框的 `ui.TextAreaBase`
-  （`Lines(1, 6)` 随输入增长，Enter 发送、Shift+Enter 换行），输入框右侧是 32px
-  圆形发送按钮（图标 16px、按钮内边距清零后居中；空文本 / 无模型时半透明置灰，
-  有内容时强调色填充，悬停 / 按下加深）；发送中同一位置变为停止按钮，首字前显示
-  等待状态；底部说明「发送会写入 `/ui/chat-test` · 失败或停止的一轮不进上下文」，
-  草稿非空时在右端补一个 token 估算；
+- **输入卡片（Onevra `chat.GlassComposer`）**：用 Onevra chat 的玻璃输入框
+  （`github.com/oneo-me/onevra/source/components/chat`）替代手绘边框：`GlassComposer`
+  提供圆角玻璃卡面、`Lines(1, 10)` 多行编辑器（Enter 发送、Shift+Enter 换行，输入法
+  合成期间的 Enter 不提交）和右下角的「发送消息 / 停止生成」胶囊动作（空文本 / 无模型
+  时禁用，有内容时强调色填充）。编辑器下方的 `Accessory` 槽位放 `供应商 / 模型` 芯片 +
+  **温度 / 最大 tokens** 两个下拉 chip（温度 0 / 0.3 / 0.7 / 1，最大 模型默认 / 1K / 2K /
+  4K / 8K）；`Trailing` 在宽窗放 Onevra `ContextMeter` 环形水位（点开面板显示
+  `约 T / 128K tokens · N 条 · P%`，口径同前——按最近一次响应实测的输入 + 输出估算，
+  含此前成功完成的轮次），窄窗收起；窄窗（<860）且模型选择器展开时 Accessory 只留模型
+  芯片（留足名字），温度 / 最大 tokens chips 等选择器收起后回来；`Footer` 是卡外说明行「发送会写入
+  `/ui/chat-test` · 失败或停止的一轮不进上下文」，草稿非空时右端补 token 估算。
+  **无模型时输入框一并禁用**，占位改「先选择模型，再输入测试消息」，页头的 Enter
+  提示也隐藏；发送中空草稿时动作位为「停止生成」，首字前显示等待状态；发送中仍有
+  非空草稿时动作位是「发送消息」，按下会取消当前轮（标为已停止、不进上下文）并在
+  其 finish 落地后自动发出新草稿；
 - **真实数据面**：发送走 `app.TestChat`（`ChatParams` 携带温度与 max_tokens，
   未设置的字段不进请求体），在进程内直接调用 `gateway.Relay`，
   与 `/v1/chat/completions` 共用路由、能力校验、凭据轮换、请求日志与用量记账；
+  温度 / max_tokens、模型名、turns、stream 在发送时一起快照，在途请求不随后续 chip
+  修改而漂移；生成中「清空」立即取消并释放发送态，迟到的旧 finish 不再影响新一轮；
   `stream=true` 时解析 Relay 编码出的 OpenAI SSE 增量逐字上屏，`stream=false`
   一次性返回。日志端点记为 `/ui/chat-test`，便于在请求日志中区分手动测试；
 - **四个状态**（配套稿见画布「10 对话测试 · 状态集」）：空态指路、未选模型禁用输入、
@@ -476,9 +484,10 @@ MyGo 原生界面同栈、无需 webview、纯 Go（依赖仍无 CGO），可以
 | UI 需要 | 采用 | 说明 |
 | :--- | :--- | :--- |
 | 配色、圆角、语义色 | `theme.Palette(dark)` | 浅色暖纸 / 深色暖炭 / 陶土强调；`ui/theme.go` 只保留字号 13、Spacing 4、滚动条 8 |
-| 按钮 | `components.Button` 的 Primary/Secondary/Outline/Ghost/Link | 全部旧 `gui.Button` / `gui.PrimaryButton` 已替换（仅聊天发送圆形按钮保留自绘） |
+| 按钮 | `components.Button` 的 Primary/Secondary/Outline/Ghost/Link | 全部旧 `gui.Button` / `gui.PrimaryButton` 已替换 |
 | 图标按钮 | `components.IconButton`（Plain / Compact） | 页头刷新、主题切换、行内 "更多"、路由成员上下移/移出、聊天折叠与清空 |
 | 文本输入 | `components.TextBox` | 单行 `textField` / 多行 `textAreaField`，沿用 MyGo 的 Placeholder/Lines/Label 链式属性 |
+| 对话输入 | `components/chat.GlassComposer` + `ComposerOptions` 插槽 | Accessory 放模型 / 采样 chips，Trailing 放 `chat.ContextMeter`，Footer 放说明行；见 §3.8.1 |
 | 下拉选择 | `components.Select` | `selectField`：Onevra 触发器 + 主题化 Popup 项；日志端点/状态/每页、模型筛选、供应商表单、设置日志级别、用量区间 |
 | 开关、复选 | `components.Switch` / `components.Checkbox` | 表单与实时刷新/聊天流式；聊天与页头用 Compact 开关 |
 | 徽标 | `components.Badge` | `pill`/`tag`/`outlineTag`/`statusBadge`/`countBadge` 统一用 Badge 的语义色，字号与内边距交给库 |
@@ -495,8 +504,9 @@ MyGo 原生界面同栈、无需 webview、纯 Go（依赖仍无 CGO），可以
 同一套 Onevra token 取色，视觉上仍属于同一系统。
 
 行为变化：Dialog 有入场/退场动画，自动化测试在打开后要 `tt.Advance(250ms)` 再找小目标
-（`TestFieldHintShowsAsTooltip`）；`TestChatSendIconIsCentered` 改为从主题取 accent 色，
-不再硬编码蓝色；`TestSelectedRowPalette` 改用 `appTheme(false)` 并锁定 Onevra 调色板
+（`TestFieldHintShowsAsTooltip`）；旧自绘圆按钮的两条测试随 `chat.GlassComposer` 接入退役，
+改由 `TestChatComposerUsesOnevraActionRow` / `TestChatComposerEnterSendsShiftEnterNewlines`
+覆盖；`TestSelectedRowPalette` 改用 `appTheme(false)` 并锁定 Onevra 调色板
 （新增 `TestAppThemeComesFromOnevra`）。数据面、API 契约与 `internal/` 无变化。
 
 ## 5. 状态与刷新

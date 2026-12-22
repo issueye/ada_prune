@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/learningdog1/ada_prune/internal/admin"
 	components "github.com/oneo-me/onevra/source/components"
+	chatui "github.com/oneo-me/onevra/source/components/chat"
 )
 
 // chatPage is the conversation test bench: providers and their models on the
@@ -208,8 +208,12 @@ func (s *uiState) chatModelRow(c *gui.Context, m admin.ModelView) {
 		row.Background(t.SurfaceHover)
 	}
 	row.Children(func() {
+		// The accent bar is a state mark, not a reason for the row to reflow:
+		// keep its 3px slot on every row so choosing a model does not shift
+		// the name 11px to the right.
+		bar := gui.Box(c).Size(3, 16).Radius(2)
 		if selected {
-			gui.Box(c).Size(3, 16).Radius(2).Background(t.Accent)
+			bar.Background(t.Accent)
 		}
 		nameTone := t.Text
 		if selected {
@@ -258,7 +262,8 @@ func (s *uiState) chatPickerFooter(c *gui.Context) {
 		})
 		gui.Text(c, m.PublicName).FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).
 			SingleLine().Tooltip(m.PublicName)
-		gui.Text(c, chatPriceLine(m)).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+		price := chatPriceLine(m)
+		gui.Text(c, price).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine().Tooltip(price)
 		gui.Text(c, chatCapabilityLine(m)).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
 		if !m.Routable && m.RoutableReason != "" {
 			reason := routableReasonLabel(m.RoutableReason)
@@ -328,7 +333,7 @@ func (s *uiState) chatHead(c *gui.Context) {
 		// While a turn runs the head already carries a spinner and the
 		// waiting label; the keyboard hint yields that room rather than
 		// squeezing the controls into ellipses.
-		if !compact && !s.chatSending {
+		if !compact && !s.chatSending && model != nil {
 			gui.Text(c, "Enter 发送 · Shift+Enter 换行").FontSize(fsLabel).
 				TextColor(t.TextMuted).SingleLine()
 		}
@@ -738,117 +743,83 @@ func (s *uiState) chatUsageLine(c *gui.Context, m chatMessage) {
 	})
 }
 
-// chatComposer is the input card: the model it will send to, a growing text
-// area, the context it carries, and one round button that becomes stop while a
-// turn is live.
+// chatComposer is Onevra's chat composer: the editor and its send/stop pill in
+// one glass card. The model and sampling chips share the bottom accessory row,
+// the context ring takes the trailing slot, and the write-log hint stays
+// outside the card as its footer.
 func (s *uiState) chatComposer(c *gui.Context) {
-	t := c.Theme()
 	model := s.chatSelectedModel()
 	compact := s.chatCompact(c)
+	placeholder := "输入一条测试消息…"
+	if model == nil {
+		// No model means nothing can be sent: a disabled field says so plainly,
+		// while the empty state above names the way to get one.
+		placeholder = "先选择模型，再输入测试消息"
+	}
 	gui.Row(c).FillWidth().Justify(gui.Center).Children(func() {
-		gui.Column(c).MaxWidth(760).FillWidth().Padding(spM).Gap(spS).Radius(cardRadius).
-			Shrink(0).Background(t.Surface).Border(1, t.Border).
-			Shadow(0, 2, 10, 0, gui.RGBA(16, 24, 40, 0.05)).Children(func() {
-			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-				s.chatComposerModel(c, model)
-				s.chatParamChips(c)
-				gui.Spacer(c)
-				if !compact {
-					s.chatContextMeter(c, model)
-				}
+		gui.Column(c).MaxWidth(760).FillWidth().Children(func() {
+			result := chatui.GlassComposer(c, nil, &s.chatDraft, chatui.ComposerOptions{
+				Label:        "测试消息",
+				Placeholder:  placeholder,
+				SendLabel:    "发送消息",
+				StopLabel:    "停止生成",
+				Running:      s.chatSending,
+				SendDisabled: model == nil,
+				Accessory: func(c *gui.Context) {
+					s.chatComposerModel(c, model)
+					if !s.chatComposerCrowded(c) {
+						s.chatParamChips(c)
+					}
+				},
+				Trailing: func(c *gui.Context) {
+					if !compact {
+						s.chatContextMeter(c, model)
+					}
+				},
+				Footer: func(c *gui.Context) { s.chatComposerFooter(c, compact) },
 			})
-
-			// The field and its one action share a row: the button sits at the
-			// field's right edge, bottom-aligned so it stays put while the
-			// textarea grows, rather than under the hint line.
-			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.End).Children(func() {
-				// The input keeps its own hairline box: the composer's card
-				// holds the controls, the box holds what is being typed.
-				gui.Column(c).Grow(1).Shrink(1).Padding(6, 10).Radius(8).
-					Border(1, t.Border).Background(t.Surface).Children(func() {
-					input := gui.TextAreaBase(c, &s.chatDraft).FillWidth().Lines(1, 6).
-						Padding(0, 0).Placeholder("输入一条测试消息…").Label("测试消息").AutoFocus()
-					input.OnTextKey(func(k gui.TextKey) bool {
-						if k.Key == gui.KeyEnter && k.Mods == 0 {
-							if s.sendChat() {
-								k.SetText("")
-							}
-							return true
-						}
-						return false
-					})
-				})
-				s.chatSendControl(c, model)
-			})
-
-			gui.Row(c).FillWidth().Height(30).Gap(spS).AlignItems(gui.Center).Children(func() {
-				hint := "发送会写入 /ui/chat-test · 失败或停止的一轮不进上下文"
-				if compact {
-					hint = "会写入请求日志 · 失败 / 停止不进上下文"
-				}
-				gui.Icon(c, iconLogs()).FontSize(fsLabel).TextColor(t.TextMuted)
-				gui.Text(c, hint).FontSize(fsLabel).TextColor(t.TextMuted).Grow(1).SingleLine().
-					Tooltip("发送会写入 /ui/chat-test · 失败或停止的一轮不进上下文")
-				if n := s.chatDraftTokens(); n > 0 {
-					gui.Text(c, fmt.Sprintf("草稿约 %d tokens", n)).
-						FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
-				}
-			})
+			// A disabled field is not focused: the enabled composer carries
+			// the initial focus instead.
+			if model == nil {
+				result.Input.Disabled(true)
+			} else {
+				result.Input.AutoFocus()
+			}
+			if result.Stop {
+				s.stopChat()
+			}
+			if result.Send {
+				s.sendChat()
+			}
 		})
 	})
 }
 
-// chatSendControl is the round action beside the input: send while the draft
-// can go, stop while a turn is live. The button's own padding is cleared so the
-// glyph centres in the circle instead of riding the theme's text padding; the
-// send arrow is drawn a step larger and bolder than a label-sized icon because
-// it is the only thing on the button.
-func (s *uiState) chatSendControl(c *gui.Context, model *admin.ModelView) {
+// chatComposerCrowded reports the narrow window that has the model picker open:
+// the accessory row then belongs to the model chip and Send. The sampling
+// chips return as soon as the picker folds, which is the default at this width.
+func (s *uiState) chatComposerCrowded(c *gui.Context) bool {
+	w, _ := c.Size()
+	return w < 860 && s.chatPickerVisible(c)
+}
+
+// chatComposerFooter is the line below the glass card: the endpoint that records
+// a test send, the context rule, and the draft's approximate token count.
+func (s *uiState) chatComposerFooter(c *gui.Context, compact bool) {
 	t := c.Theme()
-	b := gui.Button(c, "").Size(32, 32).Radius(16).Padding(0).Center().Shrink(0)
-
-	if s.chatSending {
-		b.Background(t.Danger.Alpha(0.14)).Border(1, t.Danger.Alpha(0.30))
-		if b.Hovered() {
-			b.Background(t.Danger.Alpha(0.22))
+	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+		hint := "发送会写入 /ui/chat-test · 失败或停止的一轮不进上下文"
+		if compact {
+			hint = "会写入请求日志 · 失败 / 停止不进上下文"
 		}
-		b.Children(func() {
-			gui.Box(c).Size(11, 11).Radius(2.5).Background(t.Danger)
-		})
-		b.Label("停止生成").Tooltip("停止生成")
-		if b.Clicked() {
-			s.stopChat()
+		gui.Icon(c, iconLogs()).FontSize(fsLabel).TextColor(t.TextMuted)
+		gui.Text(c, hint).FontSize(fsLabel).TextColor(t.TextMuted).Grow(1).SingleLine().
+			Tooltip("发送会写入 /ui/chat-test · 失败或停止的一轮不进上下文")
+		if n := s.chatDraftTokens(); n > 0 {
+			gui.Text(c, fmt.Sprintf("草稿约 %d tokens", n)).
+				FontSize(fsLabel).Font(monoFamily).TextColor(t.TextMuted).SingleLine()
 		}
-		return
-	}
-
-	ready := model != nil && strings.TrimSpace(s.chatDraft) != ""
-	if ready {
-		bg := t.Accent
-		switch {
-		case b.Pressed():
-			bg = t.AccentPressed
-		case b.Hovered():
-			bg = t.AccentHover
-		}
-		b.Background(bg)
-	} else {
-		// Disabled buttons draw at half opacity, so the source colors are a
-		// step stronger than the result: a faint surface and a legible glyph.
-		b.Background(t.Border).Border(1, t.Border)
-	}
-	tone := t.AccentText
-	if !ready {
-		tone = t.Text
-	}
-	b.Children(func() {
-		gui.Icon(c, iconSend()).FontSize(16).TextColor(tone)
 	})
-	b.Label("发送消息").Tooltip("发送 (Enter)")
-	b.Disabled(!ready)
-	if b.Clicked() {
-		s.sendChat()
-	}
 }
 
 // chatParamChips are the two sampling knobs above the input: temperature and
@@ -883,34 +854,38 @@ func (s *uiState) chatParamChips(c *gui.Context) {
 	})
 }
 
-// chatContextMeter is what the next request will carry: how many messages and
-// how much of the model's window they are estimated to fill, so a long test
-// session shows its cost before the upstream rejects it. The reading is an
-// estimate (the newest measured prompt plus what came after), so it is labelled
-// as one and explained on hover.
+// chatContextMeter is Onevra's context ring for what the next request will
+// carry: how many messages and how much of the model's window they are
+// estimated to fill, so a long test session shows its cost before the upstream
+// rejects it. The reading is an estimate (the newest measured prompt plus what
+// came after), so its tooltip and panel label it as one.
 func (s *uiState) chatContextMeter(c *gui.Context, model *admin.ModelView) {
 	n := s.chatContextMessages()
 	if n == 0 {
 		return
 	}
-	t := c.Theme()
 	used := s.chatContextTokens()
 	total := 0
 	if model != nil {
 		total = model.ContextWindow
 	}
-	label := fmt.Sprintf("上下文 %d 条 · 约 %s tokens", n, fmtInt(int64(used)))
+	fraction := -1.0
+	value := fmt.Sprintf("约 %s tokens · %d 条", fmtInt(int64(used)), n)
 	if total > 0 {
-		label = fmt.Sprintf("上下文 %d 条 · 约 %s / %s tokens", n,
-			fmtInt(int64(used)), chatContextLabel(model))
-	}
-	row := gui.Row(c).Gap(spS).AlignItems(gui.Center).
-		Tooltip("按最近一次响应实测的输入 + 输出估算，包含此前成功完成的所有轮次")
-	row.Children(func() {
-		if total > 0 {
-			meter(c, float64(used), float64(total), 56)
+		fraction = float64(used) / float64(total)
+		value = fmt.Sprintf("约 %s / %s tokens · %d 条 · %.0f%%", fmtInt(int64(used)),
+			chatContextLabel(model), n, fraction*100)
+		if fraction > 1 {
+			fraction = 1
 		}
-		gui.Text(c, label).FontSize(fsLabel).TextColor(t.TextMuted).SingleLine()
+	}
+	chatui.ContextMeter(c, &s.chatMeter, chatui.ContextMeterOptions{
+		Label: "上下文用量",
+		Tooltip: fmt.Sprintf("上下文 %d 条 · 约 %s tokens；按最近一次响应实测的输入 + 输出估算，包含此前成功完成的所有轮次",
+			n, fmtInt(int64(used))),
+		Title:    "上下文用量",
+		Value:    value,
+		Fraction: fraction,
 	})
 }
 
@@ -940,6 +915,9 @@ func (s *uiState) chatComposerModel(c *gui.Context, model *admin.ModelView) {
 		nameWidth := float32(140)
 		if compact {
 			nameWidth = 96
+		}
+		if s.chatComposerCrowded(c) {
+			nameWidth = 120
 		}
 		gui.Text(c, name).FontSize(fsLabel).Bold().SingleLine().MaxWidth(nameWidth)
 		if label := chatContextLabel(model); label != "" && !compact {

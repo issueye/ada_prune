@@ -12,6 +12,7 @@ import (
 	"github.com/learningdog1/ada_prune/internal/gateway"
 	"github.com/learningdog1/ada_prune/internal/provider"
 	"github.com/learningdog1/ada_prune/internal/store"
+	chatui "github.com/oneo-me/onevra/source/components/chat"
 )
 
 // uiState is the window's state. The view reads it on the main thread only;
@@ -214,6 +215,11 @@ type uiState struct {
 	chatSeq         int64
 	chatList        gui.ListState
 	chatSend        chatSender
+	// chatQueuedPrompt is the draft a Running composer accepted to interrupt
+	// the live turn: once that turn finishes, the queued prompt starts.
+	chatQueuedPrompt string
+	// chatMeter retains the context ring's popover state.
+	chatMeter chatui.MeterState
 
 	// Model discovery dialog: pick a provider, list its upstream catalogue,
 	// choose what to import.

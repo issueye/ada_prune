@@ -50,7 +50,7 @@ func TestChatPageListsProviderModelTree(t *testing.T) {
 	}
 
 	// The picker footer repeats the choice with its price and capabilities.
-	for _, want := range []string{"每百万", "流式 · 工具 · 视觉"} {
+	for _, want := range []string{"输入 $0.50 / 输出 $1.50 · 每百万", "流式 · 工具 · 视觉"} {
 		if !tt.HasText(want) {
 			t.Fatalf("picker footer is missing %q; texts: %v", want, tt.Texts())
 		}
@@ -191,14 +191,24 @@ func TestChatSendStreamsAnswerAndKeepsContext(t *testing.T) {
 	tt.Frame()
 	for _, want := range []string{
 		"ping", "你好，世界", "输入 12", "输出 4", "finish stop", "复制", "重试",
-		// The composer reports what the next request carries against the
-		// model's window, so a long test session sees its cost growing.
-		"上下文 2 条", "/ 128K",
+		// The composer's context ring names what it reports.
+		"上下文用量",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q; texts: %v", want, tt.Texts())
 		}
 	}
+	// The ring's popover is where the reading lives: click it to see how many
+	// messages the next request carries and how much of the window they fill.
+	if err := tt.Click("上下文用量"); err != nil {
+		t.Fatalf("open context meter: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("约 16 / 128K tokens · 2 条 · 0%") {
+		t.Fatalf("the context reading is missing; texts: %v", tt.Texts())
+	}
+	tt.Key(0, gui.KeyEscape)
+	tt.Frame()
 	if tt.FramePending() {
 		t.Fatal("the settled conversation should not ask for another frame")
 	}
@@ -380,10 +390,10 @@ func TestChatAnswerRendersMarkdown(t *testing.T) {
 	}
 }
 
-// TestChatSendButtonSitsBesideInput pins the composer's new geometry: the
-// round action is to the right of the field and overlaps it vertically, not a
-// control under the hint line.
-func TestChatSendButtonSitsBesideInput(t *testing.T) {
+// TestChatComposerUsesOnevraActionRow pins the Onevra composer geometry: the
+// editor is the card's top block and the send pill belongs to the bottom action
+// row, beside the accessory chips — not over the editor's right edge.
+func TestChatComposerUsesOnevraActionRow(t *testing.T) {
 	state, tt := chatTester(t)
 	state.chatDraft = "ping"
 	tt.Frame()
@@ -394,99 +404,57 @@ func TestChatSendButtonSitsBesideInput(t *testing.T) {
 	}
 	send, ok := tt.Find("发送消息")
 	if !ok {
-		t.Fatalf("missing the send button; texts: %v", tt.Texts())
+		t.Fatalf("missing the send pill; texts: %v", tt.Texts())
 	}
-	if send.X < input.X+input.W {
-		t.Fatalf("send at %+v should sit right of the field at %+v", send, input)
+	if send.Y < input.Y+input.H {
+		t.Fatalf("the send pill at %+v should sit below the editor at %+v", send, input)
 	}
-	if send.Y >= input.Y+input.H || send.Y+send.H <= input.Y {
-		t.Fatalf("send at %+v should overlap the field at %+v vertically", send, input)
+	if send.X <= input.X {
+		t.Fatalf("the send pill at %+v should sit at the trailing edge of the action row", send)
 	}
-	if send.W < 30 || send.H < 30 {
-		t.Fatalf("send button = %vx%v, want a 30+ DIP target", send.W, send.H)
+	if send.H < 24 || send.W < 48 {
+		t.Fatalf("send pill = %vx%v, want a 24+ DIP labeled target", send.W, send.H)
+	}
+	temp, ok := tt.Find("温度 0.7")
+	if !ok {
+		t.Fatalf("the temperature chip is missing; texts: %v", tt.Texts())
+	}
+	if temp.Y > send.Y+send.H || temp.Y+temp.H < send.Y {
+		t.Fatalf("the accessory chip at %+v should share the send row at %+v", temp, send)
 	}
 }
 
-// TestChatSendIconIsCentered checks the drawing, not only the layout: the
-// white arrow must centre in the accent circle. The button used to keep the
-// theme's text padding, which pushed the glyph about seven DIPs to the right.
-func TestChatSendIconIsCentered(t *testing.T) {
+// TestChatComposerEnterSendsShiftEnterNewlines pins the keyboard contract the
+// Onevra composer owns: plain Enter sends, Shift+Enter keeps editing with a
+// newline, and a settled send clears the draft.
+func TestChatComposerEnterSendsShiftEnterNewlines(t *testing.T) {
 	state, tt := chatTester(t)
-	state.chatDraft = "ping"
+	sent := 0
+	state.chatSend = func(ctx context.Context, model string, turns []app.ChatMessage,
+		stream bool, params app.ChatParams, onDelta func(string)) (app.ChatResult, error) {
+		sent++
+		onDelta("ok")
+		return app.ChatResult{Text: "ok", FinishReason: "stop"}, nil
+	}
+
+	tt.Type("hello")
 	tt.Frame()
-
-	button, ok := tt.Find("发送消息")
-	if !ok {
-		t.Fatalf("missing the send button; texts: %v", tt.Texts())
+	if state.chatDraft != "hello" {
+		t.Fatalf("draft = %q, want typed text", state.chatDraft)
 	}
-	img := tt.Image()
-
-	// The accent circle is the only accent ground in the composer; measuring
-	// against it, rather than the button's text bounds, is what makes this an
-	// icon-centring test. The accent is read from the palette instead of a
-	// hard-coded hue, so a palette change cannot silently disable the test.
-	accent := appTheme(false).Accent
-	accentR, accentG, accentB := uint32(accent.R)*0x101, uint32(accent.G)*0x101, uint32(accent.B)*0x101
-	near := func(v, want uint32) bool { return v > want-0x400 && v < want+0x400 }
-	minX, maxX, minY, maxY := 1<<30, -1, 1<<30, -1
-	for y := int(button.Y) - 4; y <= int(button.Y+button.H)+4; y++ {
-		for x := int(button.X) - 4; x <= int(button.X+button.W)+4; x++ {
-			r, g, b, _ := img.At(x, y).RGBA()
-			if near(r, accentR) && near(g, accentG) && near(b, accentB) {
-				if x < minX {
-					minX = x
-				}
-				if x > maxX {
-					maxX = x
-				}
-				if y < minY {
-					minY = y
-				}
-				if y > maxY {
-					maxY = y
-				}
-			}
-		}
+	tt.Key(gui.Shift, gui.KeyEnter)
+	tt.Frame()
+	if !strings.Contains(state.chatDraft, "\n") || sent != 0 {
+		t.Fatalf("Shift+Enter should add a newline, not send: draft %q sent %d",
+			state.chatDraft, sent)
 	}
-	if maxX < minX {
-		t.Fatalf("no accent circle inside the send button at %+v", button)
+	tt.Key(0, gui.KeyEnter)
+	tt.Frame()
+	if sent != 1 || len(state.chatMessages) != 2 {
+		t.Fatalf("Enter should send once: sent=%d messages=%d", sent, len(state.chatMessages))
 	}
-	circleX := float32(minX+maxX) / 2
-	circleY := float32(minY+maxY) / 2
-
-	// The arrow inside the circle: the light glyph (AccentText) on the accent
-	// ground, read by relative brightness so it works for any accent hue. The
-	// inner margin keeps the circle's antialiased rim out of the reading.
-	iconMinX, iconMaxX, iconMinY, iconMaxY := 1<<30, -1, 1<<30, -1
-	for y := minY + 3; y <= maxY-3; y++ {
-		for x := minX + 3; x <= maxX-3; x++ {
-			r, g, b, _ := img.At(x, y).RGBA()
-			if r+g+b > 3*0x8000 {
-				if x < iconMinX {
-					iconMinX = x
-				}
-				if x > iconMaxX {
-					iconMaxX = x
-				}
-				if y < iconMinY {
-					iconMinY = y
-				}
-				if y > iconMaxY {
-					iconMaxY = y
-				}
-			}
-		}
-	}
-	if iconMaxX < iconMinX {
-		t.Fatalf("no arrow pixels inside the accent circle at %+v", button)
-	}
-	iconX := float32(iconMinX+iconMaxX) / 2
-	iconY := float32(iconMinY+iconMaxY) / 2
-	if d := iconX - circleX; d < -1.5 || d > 1.5 {
-		t.Fatalf("send icon x = %.1f, circle centre %.1f: off by %.1f", iconX, circleX, d)
-	}
-	if d := iconY - circleY; d < -1.5 || d > 1.5 {
-		t.Fatalf("send icon y = %.1f, circle centre %.1f: off by %.1f", iconY, circleY, d)
+	if state.chatDraft != "" {
+		t.Fatalf("the accepted draft should clear, got %q", state.chatDraft)
 	}
 }
 
@@ -724,6 +692,9 @@ func TestChatNarrowWindowFoldsPicker(t *testing.T) {
 	if state.chatPickerHidden {
 		t.Fatal("the explicit choice should keep the picker open")
 	}
+	if tt.HasText("温度 0.7") {
+		t.Fatal("the crowded narrow composer should give its accessory row to the model and Send")
+	}
 	for _, label := range []string{"供应商与模型", "发送消息"} {
 		assertInsideWindow(t, tt, label)
 	}
@@ -798,5 +769,182 @@ func TestChatParamsChipsAndDateDivider(t *testing.T) {
 	joined := strings.Join(tt.Texts(), " ")
 	if !strings.Contains(joined, "新会话") || !strings.Contains(joined, "今天") {
 		t.Fatalf("the dated divider is missing; texts: %v", tt.Texts())
+	}
+}
+
+// TestChatWithoutModelDisablesInput pins the no-model state: the empty state
+// offers a way to get a model, the field is disabled with a reason, the send
+// shortcut hint is not advertised, and Enter can no longer be swallowed.
+func TestChatWithoutModelDisablesInput(t *testing.T) {
+	state, tt := newTester(t)
+	state.page = "/chat"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	tt.Frame()
+
+	field, ok := tt.Access("测试消息")
+	if !ok {
+		t.Fatal("the message field is missing")
+	}
+	if !field.Disabled {
+		t.Fatal("the message field should be disabled while no model is selected")
+	}
+	if field.Focused {
+		t.Fatal("a disabled message field must not take focus")
+	}
+	send, ok := tt.Access("发送消息")
+	if !ok || !send.Disabled {
+		t.Fatal("the send button should be disabled without a model")
+	}
+	if tt.HasText("Enter 发送 · Shift+Enter 换行") {
+		t.Fatal("the send shortcut hint must not show when sending is impossible")
+	}
+
+	// With a model the same field is enabled and invites a message again.
+	state, tt = chatTester(t)
+	field, _ = tt.Access("测试消息")
+	if field.Disabled {
+		t.Fatal("the message field should be enabled once a model is selected")
+	}
+	if field.Placeholder != "输入一条测试消息…" {
+		t.Fatalf("placeholder = %q, want the normal invitation", field.Placeholder)
+	}
+}
+
+// TestChatSelectedModelDoesNotShiftRow pins the picker's geometry: the accent
+// bar is part of every row's layout, so choosing a model does not move its
+// name 11px right (selected and unselected models start on the same x).
+func TestChatSelectedModelDoesNotShiftRow(t *testing.T) {
+	state, tt := chatTester(t)
+	selected, ok := tt.Find("DeepSeek V4 Flash")
+	if !ok {
+		t.Fatal("the selected model row is missing")
+	}
+	other, ok := tt.Find("GPT-5.6 Luna")
+	if !ok {
+		t.Fatal("the unselected model row is missing")
+	}
+	if selected.X != other.X {
+		t.Fatalf("the accent bar shifts the selected model: %.1f vs %.1f", selected.X, other.X)
+	}
+
+	// Switching the choice must not move the rows either.
+	if err := tt.Click("GPT-5.6 Luna"); err != nil {
+		t.Fatalf("select the other model: %v", err)
+	}
+	tt.Frame()
+	nowSelected, _ := tt.Find("GPT-5.6 Luna")
+	nowOther, _ := tt.Find("DeepSeek V4 Flash")
+	if nowSelected.X != other.X || nowOther.X != other.X {
+		t.Fatalf("selection moved the rows: selected %.1f, other %.1f, want %.1f",
+			nowSelected.X, nowOther.X, other.X)
+	}
+	if state.chatModel == "" || state.chatSelectedModel() == nil ||
+		state.chatSelectedModel().DisplayName != "GPT-5.6 Luna" {
+		t.Fatalf("the model choice did not take: %q", state.chatModel)
+	}
+}
+
+// TestChatClearDuringSendingReleasesTheTurn pins 清空 during a live turn: the
+// cancellation is requested and the page is instantly usable again instead of
+// keeping the spinner/stop state on an empty transcript. A stale completion
+// from the cleared turn must not clear a newer turn's sending state.
+func TestChatClearDuringSendingReleasesTheTurn(t *testing.T) {
+	state, tt := chatTester(t)
+	canceled := false
+	state.chatSending = true
+	state.chatCancel = func() { canceled = true }
+	state.chatMessages = []chatMessage{
+		{ID: 1, Role: "user", Text: "慢一点回答", Started: time.Now()},
+		{ID: 2, Role: "assistant", Pending: true, Stream: true,
+			Provider: "OpenAI 主号", ProviderKind: "openai_compatible",
+			Model: state.chatModel, DisplayName: "DeepSeek V4 Flash", Started: time.Now()},
+	}
+	state.chatDraft = "下一句"
+	tt.Frame()
+
+	if err := tt.Click("清空"); err != nil {
+		t.Fatalf("clear chat: %v", err)
+	}
+	tt.Frame()
+	if !canceled {
+		t.Fatal("清空 should cancel the live turn")
+	}
+	if state.chatSending || state.chatCancel != nil {
+		t.Fatalf("清空 should release the live turn: sending=%v cancel=%v",
+			state.chatSending, state.chatCancel != nil)
+	}
+	if len(state.chatMessages) != 0 || state.chatDraft != "" {
+		t.Fatalf("清空 should leave an empty transcript: messages=%d draft=%q",
+			len(state.chatMessages), state.chatDraft)
+	}
+	if !tt.HasText("直接发一条消息试试") {
+		t.Fatalf("the empty state should return after 清空; texts: %v", tt.Texts())
+	}
+
+	// The old turn completes after a new one is under way: its missing message
+	// makes the stale finish a no-op for the new turn's flags.
+	state.chatSending = true
+	state.chatCancel = func() {}
+	state.chatFinish(2, app.ChatResult{}, context.Canceled)
+	if !state.chatSending || state.chatCancel == nil {
+		t.Fatal("a stale finish must not release a newer turn")
+	}
+}
+
+// TestChatInterruptsRunningTurnWithDraft pins the composer's Send-while-running
+// path: Onevra shows Send when the draft is non-empty, so the run is marked
+// stopped and the queued prompt starts as its own turn, with the stopped one
+// still kept out of context.
+func TestChatInterruptsRunningTurnWithDraft(t *testing.T) {
+	state, tt := chatTester(t)
+	state.chatSending = true
+	state.chatSeq = 2 // the synthetic turns below are IDs 1 and 2
+	canceled := false
+	state.chatCancel = func() { canceled = true }
+	state.chatMessages = []chatMessage{
+		{ID: 1, Role: "user", Text: "first", Started: time.Now()},
+		{ID: 2, Role: "assistant", Pending: true, Stream: true,
+			Provider: "OpenAI 主号", ProviderKind: "openai_compatible",
+			Model: state.chatModel, DisplayName: "DeepSeek V4 Flash", Started: time.Now()},
+	}
+	sent := 0
+	state.chatSend = func(ctx context.Context, model string, turns []app.ChatMessage,
+		stream bool, params app.ChatParams, onDelta func(string)) (app.ChatResult, error) {
+		sent++
+		onDelta("second answer")
+		return app.ChatResult{Text: "second answer", FinishReason: "stop"}, nil
+	}
+	state.chatDraft = "second"
+	tt.Frame()
+	if err := tt.Click("发送消息"); err != nil {
+		t.Fatalf("send while running: %v", err)
+	}
+	tt.Frame()
+	if !canceled || state.chatQueuedPrompt != "second" || state.chatDraft != "" {
+		t.Fatalf("Send while running should queue the draft and cancel: canceled=%v queued=%q draft=%q",
+			canceled, state.chatQueuedPrompt, state.chatDraft)
+	}
+	if !state.chatSending {
+		t.Fatal("the old turn should stay pending until its finish arrives")
+	}
+
+	state.chatFinish(2, app.ChatResult{}, context.Canceled)
+	if sent != 1 {
+		t.Fatalf("the queued prompt should start once the old finish lands; sends=%d", sent)
+	}
+	if len(state.chatMessages) != 4 {
+		t.Fatalf("messages = %d, want the stopped pair then the new pair", len(state.chatMessages))
+	}
+	if old := state.chatMessages[1]; !old.Stopped || old.InContext {
+		t.Fatalf("the interrupted answer = %+v, want stopped and out of context", old)
+	}
+	if next := state.chatMessages[3]; next.Text != "second answer" || !next.InContext {
+		t.Fatalf("the queued answer = %+v", next)
+	}
+	if state.chatQueuedPrompt != "" || state.chatSending {
+		t.Fatalf("the queued turn should be settled: queued=%q sending=%v",
+			state.chatQueuedPrompt, state.chatSending)
 	}
 }

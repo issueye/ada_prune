@@ -444,3 +444,46 @@ RENDER_UI=1 go test ./ui -run TestRenderPages   # 更新 build/ui/*.png
 - `RENDER_UI=1 go test ./ui -run 'TestRenderPages|TestRenderNarrowPages'` 重新生成
   `build/ui/*.png`，本轮的 720 屏（keys / models）与 `dashboard.png` 已按上述修正
   逐张确认。
+
+---
+
+## 11. 对话测试 `/chat` 专项评审（2026-12-22）
+
+评审方式：读 `ui/chat.go` / `ui/state_chat.go` 与 `ui/chat_test.go`，在 1280×860、
+1100×700、1000×700、760×640、720×640 渲染图下检查空态、会话、生成中、失败、
+停止与窄窗展开选择器。整体「供应商 → 模型」层级、空态指路、流式 / 失败 / 停止
+四态和 Markdown 阅读区都成立；问题集中在**发送时机、无模型状态与选中行几何**。
+
+### 11.1 发现与优化
+
+| # | 发现（证据） | 优化（落点） |
+| --- | --- | --- |
+| C1 | **采样参数在 goroutine 里才读**：`startChat` 的 `run` 把 `s.chatParams()` 写在 `chatSend` 实参里；真实窗口下请求线程启动前点一下温度 / 最大 token 会改到在途请求，且与 UI 线程读写形成竞态 | 发送前 `params := s.chatParams()` 快照到本次请求；chips 的修改只影响下一轮（`state_chat.go`） |
+| C2 | **无模型时输入仍可编辑**：`Access("测试消息").Disabled == false`，占位文案仍是「输入一条测试消息…」，页头还显示「Enter 发送 · Shift+Enter 换行」；按 Enter 被 `OnTextKey` 吞掉，既不发也不换行，与 06 §3.8.1「未选模型禁用输入」不符 | 无模型时 `TextAreaBase.Disabled(true)`、占位文案「先选择模型，再输入测试消息」、`AutoFocus` 仅在有模型时调用；页头快捷键提示在无模型时隐藏（`chat.go`）；回归 `TestChatWithoutModelDisablesInput` |
+| C3 | **选中行被 3px 强调条顶歪**：accent bar 只在 selected 时作为子节点插入，选中模型文字 X=271、未选中 X=260（11px 位移，文字可用宽也从 200 缩到 167） | 所有模型行都留出 3px 的 bar 槽位，仅选中者对槽位上色，名称与状态列不再跳动（`chat.go`）；回归 `TestChatSelectedModelDoesNotShiftRow` |
+| C4 | **发送中点「清空」仍挂着旧轮**：`stopChat` 虽取消了请求，`clearChat` 却不清 `chatSending/chatCancel`，空会话继续显示 spinner + 停止键；旧 `chatFinish` 先重置 sending 再查消息，迟到的完成可能清掉新一轮的发送态 | `clearChat` 立即释放 sending/cancel（`chatSeq` 保持递增，新消息不会复用旧 id）；`chatFinish` 先按 id 找消息，找不到就直接忽略旧轮（`state_chat.go`）；回归 `TestChatClearDuringSendingReleasesTheTurn` |
+| C5 | **选择器 footer 的价格不可解读**：`$0.50 / $1.50 每百万` 没有说明哪一项是输入、哪一项是输出，长串也没有 tooltip | 改为「输入 $0.50 / 输出 $1.50 · 每百万」并补 `Tooltip`（`chat.go`、`state_chat.go`） |
+
+另：`render_test` 的「已成功会话」fixture 补上 user 行的 `InContext: true`（此前真实两轮
+只显示「上下文 1 条」）；`gofmt` / `go vet` / `go test` / `RENDER_UI=1` 全部重跑，
+截图重生成。
+
+---
+
+## 12. 输入框重构：对齐 Onevra chat（2026-12-22）
+
+对照 [Onevra 对话组件文档](https://oneo-me.github.io/onevra/zh/docs/components/chat)
+与安装的 `github.com/oneo-me/onevra/source v0.2026.19` 的 `components/chat`：
+
+| 发现 | 优化 |
+| --- | --- |
+| 旧输入框是自绘的一层嵌套边框 + 顶部控制行 + 右侧 32px 圆形箭头按钮，没有复用 Onevra 的输入框；Enter 走自己的 `OnTextKey`，不显式判断输入法合成态 | 换用 `chat.GlassComposer`（`ComposerOptions`）：玻璃卡面、`Lines(1, 10)` 多行编辑器、Enter 发送 / Shift+Enter 换行 / 合成态不提交由库负责；动作改为右下角的「发送消息」/「停止生成」文字胶囊，和 `components/chat` 的形态一致 |
+| 模型、温度、最大 tokens、上下文读数堆在编辑器上方；上下文是一段占约 240px 的常驻文案 | 用官方插槽：`Accessory` 放模型芯片与温度 / 最大 tokens chips，`Trailing` 放 `chat.ContextMeter` 环形水位（宽窗显示，点开 popover 才显示「约 16 / 128K tokens · 2 条 · 0%」；窄窗收起），`Footer` 放卡外说明行与草稿 token 估算 |
+| 参考文档写明「Running 且草稿非空时仍提供 Send，用来打断运行中的回答」，旧实现发送中一律只给停止 | `Running` 交给 composer：空草稿时显示「停止生成」；有草稿时显示「发送消息」。按下发送会把新草稿记入 `chatQueuedPrompt`、取消当前请求，等当前轮 `chatFinish` 落地（旧轮标为已停止、不进上下文）后再自动发出；`stopChat` / `clearChat` 会清掉队列 |
+| 库的行为依赖 `Running` 与动作位，旧测试断言的是已淘汰的「圆按钮贴在输入框右侧、图标居中」排列 | 删除两条旧几何 / 像素断言，换为 `TestChatComposerUsesOnevraActionRow`（动作在编辑器下方、与控制 chip 同排）、`TestChatComposerEnterSendsShiftEnterNewlines`（键盘契约）、`TestChatInterruptsRunningTurnWithDraft`（运行中发送 = 中断重发）；上下文读数改为点击 `ContextMeter` 后断言 popover 的值 |
+
+另：Onevra composer 把模型 chip 与动作收进同一行后，720 宽且强行展开选择器时模型名
+曾被挤成 `OC …`；新增 `chatComposerCrowded`（<860 且选择器展开）让出采样 chips，只留
+模型芯片与发送，名字恢复可读。保留上一节的无模型禁用（`result.Input.Disabled(true)`
+与 no-model 占位）、发送前参数快照、清空释放发送态等行为。`gofmt` / `go vet` /
+`go test` / `RENDER_UI=1` 全量重跑，`chat*.png` 已按 Onevra composer 重渲染。

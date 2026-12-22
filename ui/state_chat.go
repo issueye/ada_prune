@@ -229,11 +229,48 @@ func (s *uiState) nextChatID() int64 {
 
 // sendChat sends the composer's draft and returns whether a turn started.
 func (s *uiState) sendChat() bool {
+	if s.chatSending {
+		return s.interruptChat(s.chatDraft)
+	}
 	if !s.startChat(s.chatDraft) {
 		return false
 	}
 	s.chatDraft = ""
 	return true
+}
+
+// interruptChat accepts the draft while a turn is live: the running request
+// is cancelled at once and the prompt starts as soon as its chatFinish lands.
+// This is the Onevra composer's "nonempty draft also offers Send" path.
+func (s *uiState) interruptChat(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" || s.chatSelectedModel() == nil || s.chatCancel == nil ||
+		s.chatQueuedPrompt != "" {
+		return false
+	}
+	s.chatQueuedPrompt = text
+	s.chatDraft = ""
+	s.chatCancel()
+	return true
+}
+
+// flushQueuedChat starts the prompt interruptChat accepted. chatFinish defers
+// it so the stopped turn has left the sending state and is out of context
+// before the next request snapshots the history.
+func (s *uiState) flushQueuedChat() {
+	text := s.chatQueuedPrompt
+	if text == "" {
+		return
+	}
+	s.chatQueuedPrompt = ""
+	if s.chatSending {
+		return
+	}
+	if !s.startChat(text) {
+		// The model may have disappeared while the old turn unwound; keep the
+		// text as the draft instead of swallowing it.
+		s.chatDraft = text
+	}
 }
 
 // startChat opens one turn: it snapshots the request history, appends the
@@ -266,6 +303,10 @@ func (s *uiState) startChat(text string) bool {
 
 	modelName := model.PublicName
 	stream := s.chatEffectiveStream(model)
+	// Freeze the sampling values with the request. The chips stay usable for
+	// the next turn, and a click while this one is in flight must neither
+	// change what was sent nor race the UI thread's read of chatParams.
+	params := s.chatParams()
 	now := time.Now()
 	user := chatMessage{
 		ID: s.nextChatID(), Role: "user", Text: text,
@@ -290,7 +331,7 @@ func (s *uiState) startChat(text string) bool {
 	answerID := answer.ID
 
 	run := func() {
-		result, err := s.chatSend(ctx, modelName, turns, stream, s.chatParams(),
+		result, err := s.chatSend(ctx, modelName, turns, stream, params,
 			func(delta string) {
 				s.post(func() { s.chatAppendDelta(answerID, delta) })
 			})
@@ -318,14 +359,17 @@ func (s *uiState) chatAppendDelta(id int64, delta string) {
 
 // chatFinish closes a turn with its result or failure.
 func (s *uiState) chatFinish(id int64, result app.ChatResult, err error) {
-	s.chatSending = false
-	s.chatCancel = nil
 	msg := s.chatMessageByID(id)
 	if msg == nil {
-		// The conversation was cleared while the turn was in flight.
+		// The conversation was cleared while the turn was in flight. Don't
+		// touch chatSending/chatCancel here: after clearChat they may already
+		// belong to a newer turn, whose state this stale finish must not clear.
 		return
 	}
+	s.chatSending = false
+	s.chatCancel = nil
 	msg.Pending = false
+	defer s.flushQueuedChat()
 
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -377,6 +421,9 @@ func (s *uiState) chatFinish(id int64, result app.ChatResult, err error) {
 // stopChat cancels the live turn; the answer is labelled "stopped" rather than
 // failed, and stays out of the next request's context.
 func (s *uiState) stopChat() {
+	// Stop is a user cancellation of the whole pending work, including a
+	// prompt Send queued to interrupt the live turn.
+	s.chatQueuedPrompt = ""
 	if s.chatCancel != nil {
 		s.chatCancel()
 	}
@@ -432,6 +479,12 @@ func (s *uiState) retryChat(answerID int64) {
 // persisted exists to undo: the transcript is this page's working state.
 func (s *uiState) clearChat() {
 	s.stopChat()
+	// clear is immediate: drop the sending flag with the transcript. A late
+	// chatFinish for the cleared message finds no row and ignores itself.
+	s.chatSending = false
+	s.chatCancel = nil
+	s.chatQueuedPrompt = ""
+	s.chatMeter.Open = false
 	s.chatMessages = nil
 	s.chatDraft = ""
 	s.chatQuery = ""
@@ -609,7 +662,7 @@ func chatPriceLine(m admin.ModelView) string {
 	if m.InputPrice == 0 && m.OutputPrice == 0 {
 		return "未配置价格"
 	}
-	return fmt.Sprintf("$%s / $%s 每百万", fmtMoney(m.InputPrice), fmtMoney(m.OutputPrice))
+	return fmt.Sprintf("输入 $%s / 输出 $%s · 每百万", fmtMoney(m.InputPrice), fmtMoney(m.OutputPrice))
 }
 
 // chatMessageTime renders a turn's wall-clock time.
