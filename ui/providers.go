@@ -11,10 +11,9 @@ import (
 	components "github.com/oneo-me/onevra/source/components"
 )
 
-// providersPage is the upstream list with its master-detail layout: the list on
-// the left, the selected provider's full anatomy on the right — the same shape
-// the design gives 供应商、请求日志 and 客户端密钥, so a selection reads the same
-// everywhere.
+// providersPage is the upstream list with its detail drawer: the list keeps the
+// full page width, and choosing a provider opens its full anatomy over the
+// right edge (the same drawer shape the request log uses).
 func (s *uiState) providersPage(c *gui.Context) {
 	s.pageScroll(c, func() {
 		s.errorLine(c)
@@ -35,19 +34,10 @@ func (s *uiState) providersPage(c *gui.Context) {
 		}
 
 		s.providerKpiBand(c)
-
-		if s.twoColumn(c) {
-			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
-				gui.Column(c).Grow(3).Children(func() { s.providerListCard(c) })
-				gui.Column(c).Width(400).Children(func() { s.providerDetailCard(c) })
-			})
-			return
-		}
 		s.providerListCard(c)
-		if s.providerSel >= 0 && s.providerSel < len(s.providers) {
-			s.providerDetailCard(c)
-		}
 	})
+
+	s.providerDrawer(c)
 }
 
 // providerKpiBand is the page's instrument band: the pool sizes and how much
@@ -180,149 +170,154 @@ func (s *uiState) providerRowActions(c *gui.Context, index int, p admin.Provider
 	})
 }
 
-// providerDetailCard is the selected provider's anatomy: identity, the
-// credential warning, what the adapter can do, how it connects, its credential
-// pool and models, and the action bar.
-func (s *uiState) providerDetailCard(c *gui.Context) {
-	t := c.Theme()
-	if s.providerSel < 0 || s.providerSel >= len(s.providers) {
-		surface(c, func() {
-			panelHeader(c, "供应商详情", "", nil)
-			panelBody(c, func() {
-				emptyPanel(c, iconAbout(), "选中一个供应商查看详情",
-					"能力徽标、凭据水位与连接参数都在这里", nil)
-			})
-		})
+// providerDrawer shows the selected provider in the shared right-edge detail
+// drawer, at every window width. Its header carries the access-mode pill, and
+// its fixed footer the same edit / probe / toggle / delete moves as before.
+func (s *uiState) providerDrawer(c *gui.Context) {
+	if !s.providerDetailOpen() {
+		modalDrawer(c, false, drawerOptions{})
 		return
 	}
 	p := s.providers[s.providerSel]
+	modalDrawer(c, true, drawerOptions{
+		Title:   "供应商详情",
+		Width:   400,
+		OnClose: func() { s.providerSel = -1 },
+		Header:  func() { accessModePill(c, p.AccessMode, false) },
+		Body:    func() { s.providerDetailBody(c, p) },
+		Footer:  func() { s.providerDetailFooter(c, p) },
+	})
+}
 
-	surface(c, func() {
-		// Identity header.
-		panelHeader(c, "详情", "", func() {
-			accessModePill(c, p.AccessMode, false)
-		})
-		panelBody(c, func() {
-			gui.Row(c).FillWidth().Gap(spM).AlignItems(gui.Center).Children(func() {
-				avatarBadge(c, p.Kind)
-				gui.Column(c).Grow(1).Gap(1).Children(func() {
-					gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
-						gui.Text(c, p.Name).FontSize(fsSection).Bold().SingleLine()
-					})
-					gui.Text(c, s.providerProtocolLabel(p)+" · "+hostOf(p.BaseURL)).
-						FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
-				})
-				healthPill(c, p)
+// providerDetailBody is the selected provider's anatomy: identity, the
+// credential warning, what the adapter can do, how it connects, its credential
+// pool and models.
+func (s *uiState) providerDetailBody(c *gui.Context, p admin.ProviderView) {
+	t := c.Theme()
+
+	// Identity header.
+	gui.Row(c).FillWidth().Gap(spM).AlignItems(gui.Center).Children(func() {
+		avatarBadge(c, p.Kind)
+		gui.Column(c).Grow(1).Gap(1).Children(func() {
+			gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
+				gui.Text(c, p.Name).FontSize(fsSection).Bold().SingleLine()
 			})
-
-			// The credential warning is the one state that breaks every
-			// request, so it gets the banner before anything else.
-			if p.Enabled && p.ActiveCredentialCount == 0 {
-				warnLine(c, t.Warning, "凭据为空 · 上游请求会被 400，不落数据面")
-			}
-
-			gui.Divider(c)
-
-			// Adapter capabilities as a two-state chip grid.
-			sectionKicker(c, "适配器能力")
-			if p.AdapterCapabilities == nil {
-				emptyState(c, "该供应商没有可用的适配器", "检查 providers.kind 是否已注册")
-			} else {
-				caps := *p.AdapterCapabilities
-				gui.Row(c).FillWidth().Wrap().Gap(spXS).Children(func() {
-					capChip(c, caps.Stream, "流式")
-					capChip(c, caps.Tools, "工具")
-					capChip(c, caps.Vision, "视觉")
-					capChip(c, caps.ModelDiscovery, "模型发现")
-					capChip(c, caps.AccountUsage, "账号用量")
-					capChip(c, caps.Fingerprint, "设备指纹")
-					capChip(c, caps.Quota, "额度语义")
-				})
-			}
-
-			gui.Divider(c)
-
-			// Connection.
-			sectionKicker(c, "连接")
-			s.infoRow(c, "类型 / 协议", accessModeLabel(p.AccessMode)+" · "+s.providerProtocolLabel(p))
-			s.infoRowAction(c, "基础地址", p.BaseURL, "复制")
-			proxy := p.ProxyURL
-			if proxy == "" {
-				proxy = "直连"
-			}
-			s.infoRow(c, "网络代理", proxy)
-			s.infoRow(c, "自定义 Header", fmt.Sprintf("%d 项", len(p.ExtraHeaders)))
-
-			gui.Divider(c)
-
-			// Credential pool.
-			pool := s.providerCredentials(p.ID)
-			sectionKicker(c, "凭据 · "+fmtInt(int64(len(pool))))
-			if len(pool) == 0 {
-				gui.Text(c, "还没有凭据；编辑供应商即可添加上游密钥。").FontSize(fsLabel).
-					TextColor(t.TextMuted)
-			}
-			for _, cred := range pool {
-				gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-					credentialPill(c, cred, false)
-					gui.Text(c, cred.Name).FontSize(fsLabel).SingleLine().Grow(1)
-					meta := "手动"
-					if cred.LastUsedAt != nil {
-						meta = relativeTime(*cred.LastUsedAt)
-					}
-					gui.Text(c, meta).FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
-				})
-			}
-
-			gui.Divider(c)
-
-			// Models and the action bar.
-			mine := s.providerModels(p.ID)
-			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-				gui.Text(c, fmt.Sprintf("模型 · %d / %d 可路由", routableCount(mine), len(mine))).
-					FontSize(fsLabel).Bold()
-				gui.Spacer(c)
-				if linkButton(c, "添加模型").Clicked() {
-					s.openModelForm()
-				}
-			})
-			if len(mine) == 0 {
-				gui.Text(c, "还没有模型。").FontSize(fsLabel).TextColor(t.TextMuted)
-			}
-			gui.Row(c).FillWidth().Wrap().Gap(spXS).Children(func() {
-				for _, m := range mine {
-					tone := t.TextMuted
-					if m.Routable && m.Enabled {
-						tone = t.Success
-					}
-					chip := pill(c, m.PublicName, tone, washTone(tone))
-					chip.Tooltip(m.PublicName)
-				}
-			})
+			gui.Text(c, s.providerProtocolLabel(p)+" · "+hostOf(p.BaseURL)).
+				FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
 		})
+		healthPill(c, p)
+	})
 
-		// The action bar closes the surface under its own rule.
-		gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(spS).
-			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
-			AlignItems(gui.Center).Children(func() {
-			if iconButton(c, iconSettings(), "编辑").Clicked() {
-				s.openEditProvider(s.providerSel)
-			}
-			if iconButton(c, iconRefresh(), "探活").Clicked() {
-				s.probeProvider(s.providerSel)
-			}
-			toggle := "停用"
-			if !p.Enabled {
-				toggle = "启用"
-			}
-			if iconButton(c, iconCheck(), toggle).Clicked() {
-				s.toggleProvider(s.providerSel, !p.Enabled)
-			}
-			gui.Spacer(c)
-			if dangerIconButton(c, iconTrash(), "删除").Clicked() {
-				s.deleteProvider(s.providerSel)
-			}
+	// The credential warning is the one state that breaks every request, so it
+	// gets the banner before anything else.
+	if p.Enabled && p.ActiveCredentialCount == 0 {
+		warnLine(c, t.Warning, "凭据为空 · 上游请求会被 400，不落数据面")
+	}
+
+	gui.Divider(c)
+
+	// Adapter capabilities as a two-state chip grid.
+	sectionKicker(c, "适配器能力")
+	if p.AdapterCapabilities == nil {
+		emptyState(c, "该供应商没有可用的适配器", "检查 providers.kind 是否已注册")
+	} else {
+		caps := *p.AdapterCapabilities
+		gui.Row(c).FillWidth().Wrap().Gap(spXS).Children(func() {
+			capChip(c, caps.Stream, "流式")
+			capChip(c, caps.Tools, "工具")
+			capChip(c, caps.Vision, "视觉")
+			capChip(c, caps.ModelDiscovery, "模型发现")
+			capChip(c, caps.AccountUsage, "账号用量")
+			capChip(c, caps.Fingerprint, "设备指纹")
+			capChip(c, caps.Quota, "额度语义")
 		})
+	}
+
+	gui.Divider(c)
+
+	// Connection.
+	sectionKicker(c, "连接")
+	s.infoRow(c, "类型 / 协议", accessModeLabel(p.AccessMode)+" · "+s.providerProtocolLabel(p))
+	s.infoRowAction(c, "基础地址", p.BaseURL, "复制")
+	proxy := p.ProxyURL
+	if proxy == "" {
+		proxy = "直连"
+	}
+	s.infoRow(c, "网络代理", proxy)
+	s.infoRow(c, "自定义 Header", fmt.Sprintf("%d 项", len(p.ExtraHeaders)))
+
+	gui.Divider(c)
+
+	// Credential pool.
+	pool := s.providerCredentials(p.ID)
+	sectionKicker(c, "凭据 · "+fmtInt(int64(len(pool))))
+	if len(pool) == 0 {
+		gui.Text(c, "还没有凭据；编辑供应商即可添加上游密钥。").FontSize(fsLabel).
+			TextColor(t.TextMuted)
+	}
+	for _, cred := range pool {
+		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+			credentialPill(c, cred, false)
+			gui.Text(c, cred.Name).FontSize(fsLabel).SingleLine().Grow(1)
+			meta := "手动"
+			if cred.LastUsedAt != nil {
+				meta = relativeTime(*cred.LastUsedAt)
+			}
+			gui.Text(c, meta).FontSize(fsMicro).TextColor(t.TextMuted).SingleLine()
+		})
+	}
+
+	gui.Divider(c)
+
+	// Models.
+	mine := s.providerModels(p.ID)
+	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+		gui.Text(c, fmt.Sprintf("模型 · %d / %d 可路由", routableCount(mine), len(mine))).
+			FontSize(fsLabel).Bold()
+		gui.Spacer(c)
+		if linkButton(c, "添加模型").Clicked() {
+			s.openModelForm()
+		}
+	})
+	if len(mine) == 0 {
+		gui.Text(c, "还没有模型。").FontSize(fsLabel).TextColor(t.TextMuted)
+	}
+	gui.Row(c).FillWidth().Wrap().Gap(spXS).Children(func() {
+		for _, m := range mine {
+			tone := t.TextMuted
+			if m.Routable && m.Enabled {
+				tone = t.Success
+			}
+			chip := pill(c, m.PublicName, tone, washTone(tone))
+			chip.Tooltip(m.PublicName)
+		}
+	})
+}
+
+// providerDetailFooter is the drawer's fixed action bar: edit, probe, toggle
+// and delete, with delete pushed to the far end.
+func (s *uiState) providerDetailFooter(c *gui.Context, p admin.ProviderView) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(spS).
+		BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
+		AlignItems(gui.Center).Children(func() {
+		if iconButton(c, iconSettings(), "编辑").Clicked() {
+			s.openEditProvider(s.providerSel)
+		}
+		if iconButton(c, iconRefresh(), "探活").Clicked() {
+			s.probeProvider(s.providerSel)
+		}
+		toggle := "停用"
+		if !p.Enabled {
+			toggle = "启用"
+		}
+		if iconButton(c, iconCheck(), toggle).Clicked() {
+			s.toggleProvider(s.providerSel, !p.Enabled)
+		}
+		gui.Spacer(c)
+		if dangerIconButton(c, iconTrash(), "删除").Clicked() {
+			s.deleteProvider(s.providerSel)
+		}
 	})
 }
 

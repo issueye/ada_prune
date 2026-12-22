@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	gui "github.com/egoist/mygo/ui"
 )
@@ -58,5 +59,47 @@ func TestRenderNarrowPages(t *testing.T) {
 			_ = file.Close()
 		}
 	}
+
+	// The request detail drawer at the narrow breakpoint: an overlay above
+	// the compact table rather than a panel below it.
+	tt.SetSize(720, 640)
+	state.page = "/logs"
+	state.logSel = -1
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh logs detail: %v", err)
+	}
+	state.logSel = 0
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	file, err := os.Create(filepath.Join(out, "logs-detail-720.png"))
+	if err != nil {
+		t.Fatalf("create logs detail: %v", err)
+	}
+	if err := png.Encode(file, tt.Image()); err != nil {
+		_ = file.Close()
+		t.Fatalf("encode logs detail: %v", err)
+	}
+	_ = file.Close()
+
+	// The provider detail drawer at the narrow breakpoint, the same overlay
+	// above the list.
+	state.page = "/providers"
+	state.providerSel = -1
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh providers detail: %v", err)
+	}
+	state.providerSel = 0
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	file, err = os.Create(filepath.Join(out, "providers-detail-720.png"))
+	if err != nil {
+		t.Fatalf("create providers detail: %v", err)
+	}
+	if err := png.Encode(file, tt.Image()); err != nil {
+		_ = file.Close()
+		t.Fatalf("encode providers detail: %v", err)
+	}
+	_ = file.Close()
+
 	t.Logf("rendered the breakpoint set to %s", out)
 }

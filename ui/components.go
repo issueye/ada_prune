@@ -584,10 +584,11 @@ func kpiStrip(c *gui.Context, cells []kpiCell) {
 	if len(cells) == 0 {
 		return
 	}
-	wide := true
-	if w, _ := c.Size(); w < 1000 {
-		wide = false
-	}
+	w, _ := c.Size()
+	// Six readings need the full 1280 band for their hint lines to fit
+	// ("平均 1,655 token / 次" was clipped at 1000–1250). The five-cell
+	// dashboard band still fits the standard 1000 slot.
+	wide := w >= 1000 && (len(cells) < 6 || w >= 1280)
 	band := func(batch []kpiCell) {
 		// The surface is the rule: a border-colored ground with a 1px gap
 		// shows exactly the hairlines between the cells.

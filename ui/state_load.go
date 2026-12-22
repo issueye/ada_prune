@@ -190,7 +190,7 @@ func (s *uiState) fetch(page string) (fetched, error) {
 		if err != nil {
 			return f, err
 		}
-		// The detail card reads the selected provider's credential pool and
+		// The detail drawer reads the selected provider's credential pool and
 		// its model chips, so the page carries both alongside the list.
 		creds, err := s.app.Admin.ListCredentials(ctx, 0)
 		if err != nil {
@@ -358,12 +358,26 @@ func (s *uiState) apply(page string, f fetched) {
 		s.usage = f.lists.usage
 		s.usageDaily = f.lists.usageDaily
 	case "/providers":
+		// Keep the detail drawer on the same provider across the refresh the
+		// way the log drawer does: match by id, not by index. Following the
+		// index instead would silently show the next provider after a delete,
+		// and the drawer would stay open on a different upstream.
+		selectedID := int64(0)
+		if s.providerSel >= 0 && s.providerSel < len(s.providers) {
+			selectedID = s.providers[s.providerSel].ID
+		}
 		s.providers = f.lists.providers
 		s.credentials = f.lists.credentials
 		s.models = f.lists.models
 		s.modelsAll = f.lists.models
-		if s.providerSel >= len(s.providers) {
-			s.providerSel = -1
+		s.providerSel = -1
+		if selectedID != 0 {
+			for i, p := range s.providers {
+				if p.ID == selectedID {
+					s.providerSel = i
+					break
+				}
+			}
 		}
 	case "/models":
 		s.modelsAll = f.lists.models

@@ -391,7 +391,11 @@ func (s *uiState) endpointHostPort() string {
 // pageScroll is the standard scrollable page body: the page's content in one
 // scrollport under the fixed header, with the design's gutter.
 func (s *uiState) pageScroll(c *gui.Context, fn func()) {
-	gui.Scroll(c).Grow(1).FillWidth().Children(func() {
+	// The scroll state is per page: without its own identity, the next page
+	// inherits the previous page's offset (e.g. a scrolled settings page opens
+	// the key table part-way down, and a 720px window shows a clipped remnant
+	// of the models filter on top of the key table).
+	gui.Scroll(c).Key(s.page).Grow(1).FillWidth().Children(func() {
 		gui.Column(c).FillWidth().Padding(spL, spXL, spXL, spXL).Gap(spM).
 			Children(fn)
 	})

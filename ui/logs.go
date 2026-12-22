@@ -13,9 +13,9 @@ import (
 
 // logsPage lists recent calls with filters. The live-tail toggle lives in the
 // page header; the page keeps the endpoint and status filters, the table and
-// its master-detail drawer.
+// its detail drawer, which overlays the list instead of taking room beside or
+// below it.
 func (s *uiState) logsPage(c *gui.Context) {
-	t := c.Theme()
 	s.pageScroll(c, func() {
 		s.errorLine(c)
 
@@ -31,39 +31,26 @@ func (s *uiState) logsPage(c *gui.Context) {
 			return
 		}
 
-		wide := false
 		compact := false
-		if w, _ := c.Size(); w >= 1360 {
-			wide = true
-		} else if w < 1040 {
+		if w, _ := c.Size(); w < 1040 {
 			// The full six-column set needs ~460 DIPs of table plus the model
 			// column; below this width it would clip its right edge, so the
 			// table drops its secondary columns and the drawer keeps the detail.
 			compact = true
 		}
 
-		if wide && s.logSel >= 0 && s.logSel < len(rows) {
-			gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
-				gui.Column(c).Grow(1).Children(func() { s.logTableCard(c, rows, compact, wide) })
-				s.logDrawer(c, rows[s.logSel])
-			})
-			return
-		}
-
-		s.logTableCard(c, rows, compact, wide)
-
-		// Narrow windows keep the detail below the table: a 360px drawer
-		// would leave less than the table's fixed columns need.
-		if s.logSel >= 0 && s.logSel < len(rows) {
-			s.logDetail(c, rows[s.logSel])
-		}
+		s.logTableCard(c, rows, compact)
 	})
-	_ = t
+
+	// The detail is a window-level drawer: it overlays the list instead of
+	// taking a column beside it or a panel below it, so the table keeps its
+	// full width at every window size.
+	s.logDrawer(c)
 }
 
 // logTableCard is the filtered call list: the filter bar in the surface's
 // header, the table, the pager, and the totals under its footer rule.
-func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact, wide bool) {
+func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact bool) {
 	t := c.Theme()
 	surface(c, func() {
 		// The header carries the filters themselves: a list surfaces its
@@ -157,10 +144,10 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact,
 				name := s.modelDisplayName(entry.Model)
 				gui.Column(c).Gap(0).Children(func() {
 					gui.Text(c, name).FontSize(fsBody).LineHeight(1.2).
-						TextColor(primary).SingleLine()
+						TextColor(primary).SingleLine().Tooltip(name)
 					if name != entry.Model {
 						gui.Text(c, entry.Model).FontSize(fsMicro).LineHeight(1.2).
-							TextColor(secondary).SingleLine()
+							TextColor(secondary).SingleLine().Tooltip(entry.Model)
 					}
 				})
 			case 2:
@@ -248,38 +235,25 @@ func (s *uiState) logPager(c *gui.Context) {
 		s.moveLogPage)
 }
 
-// logDetail is the narrow-window detail: the same sections as the drawer, but
-// below the table where a fixed-width column would not fit.
-func (s *uiState) logDetail(c *gui.Context, r store.RequestRow) {
-	surface(c, func() {
-		panelHeader(c, "请求详情", time.UnixMilli(r.TS).Format("01-02 15:04:05"), func() {
-			if glyphButton(c, iconClose(), "关闭请求详情", "关闭").Clicked() {
-				s.logSel = -1
-			}
-		})
-		panelBody(c, func() {
-			s.logDetailSections(c, r)
-		})
-	})
-}
-
-// logDrawer is the wide-window detail: a 360px surface beside the table,
-// keeping the list in view while a row is inspected. Its body scrolls on its
-// own so the copy action stays reachable under a fixed footer rule.
-func (s *uiState) logDrawer(c *gui.Context, r store.RequestRow) {
-	gui.Column(c).Width(360).FillHeight().Children(func() {
-		surfaceWidth(c, 360, func() {
-			panelHeader(c, "请求详情", time.UnixMilli(r.TS).Format("01-02 15:04:05"),
-				func() {
-					if glyphButton(c, iconClose(), "关闭请求详情", "关闭").Clicked() {
-						s.logSel = -1
-					}
-				})
-			gui.Scroll(c).FillWidth().Grow(1).Children(func() {
-				panelBody(c, func() {
-					s.logDetailSections(c, r)
-				})
-			})
+// logDrawer is the request detail, shown in the shared right-edge drawer at
+// every width: the table stays full-width behind it and the selected row
+// remains in view on the list. The footer keeps the copy action reachable
+// while the body scrolls.
+func (s *uiState) logDrawer(c *gui.Context) {
+	if !s.logDetailOpen() {
+		modalDrawer(c, false, drawerOptions{})
+		return
+	}
+	rows := s.logs.Rows
+	sel := s.logSel
+	r := rows[sel]
+	modalDrawer(c, true, drawerOptions{
+		Title:   "请求详情",
+		Caption: time.UnixMilli(r.TS).Format("01-02 15:04:05"),
+		Width:   360,
+		OnClose: func() { s.logSel = -1 },
+		Body:    func() { s.logDetailSections(c, r) },
+		Footer: func() {
 			panelFooter(c, "", func() {
 				if iconButton(c, iconCopy(), "复制请求 ID").FontSize(fsMicro).
 					Padding(1, 8).Clicked() {
@@ -287,13 +261,12 @@ func (s *uiState) logDrawer(c *gui.Context, r store.RequestRow) {
 					s.flash("已复制到剪贴板", false)
 				}
 			})
-		})
+		},
 	})
 }
 
-// logDetailSections is the request anatomy shared by the drawer and the
-// narrow-window panel: verdict, routing, the time line, usage, and how the
-// stream ended.
+// logDetailSections is the request anatomy the drawer shows: verdict, routing,
+// the time line, usage, and how the stream ended.
 func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 	t := c.Theme()
 

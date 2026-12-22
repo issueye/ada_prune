@@ -416,8 +416,11 @@ type lists struct {
 
 // onPageChange loads the page the user just chose.
 func (s *uiState) onPageChange() {
-	// The log tail restarts at its newest page on every fresh visit.
+	// The log tail restarts at its newest page on every fresh visit, and both
+	// detail drawers close with the page they belonged to.
 	s.logPage = 1
+	s.logSel = -1
+	s.providerSel = -1
 	if s.page != "/keys" {
 		// The one-time plaintext never outlives its page: leaving /keys wipes
 		// it, so a secret cannot sit unnoticed in a panel the user forgot.
@@ -449,11 +452,13 @@ func navItems() []navItem {
 	return out
 }
 
-// dialogOpen reports whether a modal or confirmation covers the window: window
-// shortcuts must not act on the page underneath it.
+// dialogOpen reports whether a modal (a form, the confirmation, or a detail
+// drawer) covers the window: window shortcuts must not act on the page
+// underneath it.
 func (s *uiState) dialogOpen() bool {
 	return s.formOpen || s.modelFormOpen || s.discoverOpen || s.routeFormOpen ||
-		s.paletteOpen || s.confirmOpen || s.keyFormOpen
+		s.paletteOpen || s.confirmOpen || s.keyFormOpen ||
+		s.logDetailOpen() || s.providerDetailOpen()
 }
 
 // confirm asks before a destructive action runs. The label names the confirm

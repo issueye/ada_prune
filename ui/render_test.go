@@ -182,7 +182,7 @@ func TestRenderPages(t *testing.T) {
 	writePNG(t, tt, filepath.Join(out, "chat-error.png"))
 	state.chatMessages = nil
 
-	// Selected log row: the wide-window drawer beside the table.
+	// Selected log row: the modal detail drawer over the right edge.
 	state.page = "/logs"
 	if err := state.refresh(); err != nil {
 		t.Fatalf("refresh logs detail: %v", err)
@@ -190,9 +190,12 @@ func TestRenderPages(t *testing.T) {
 	state.logSel = 0
 	tt.SetSize(1440, 900)
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond) // let the drawer entrance settle
 	writePNG(t, tt, filepath.Join(out, "logs-detail.png"))
 	tt.SetSize(1280, 860)
 	state.logSel = -1
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond) // and the exit transition clear
 
 	// The same dashboard under the "值班" night palette: one structure, only
 	// the tokens change.
@@ -212,7 +215,7 @@ func TestRenderPages(t *testing.T) {
 	writePNG(t, tt, filepath.Join(out, "settings-watchdog.png"))
 	state.settingsSection = "服务"
 
-	// The provider form and detail panel are states, not pages: render them too.
+	// The provider form and detail drawer are states, not pages: render them too.
 	state.page = "/providers"
 	if err := state.refresh(); err != nil {
 		t.Fatalf("refresh providers: %v", err)
@@ -220,7 +223,13 @@ func TestRenderPages(t *testing.T) {
 	state.providerSel = 0
 	state.formOpen = false
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond) // let the provider drawer entrance settle
 	writePNG(t, tt, filepath.Join(out, "providers-detail.png"))
+
+	// Close the modal drawer before working the underlying row menu.
+	tt.Key(0, gui.KeyEscape)
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 
 	// The row action dropdown is a window overlay: render it open too.
 	if err := tt.Click("更多"); err != nil {

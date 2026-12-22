@@ -47,10 +47,11 @@ func (s *uiState) dashboardPage(c *gui.Context) {
 }
 
 // twoColumn reports whether the window fits the dashboard's side-by-side
-// pairs. The threshold matches the wrapped KPI band's breakpoint.
+// pairs. The 1000px slot is still single-column: with the open rail the left
+// card was ~420px, too narrow for the recent table's six columns.
 func (s *uiState) twoColumn(c *gui.Context) bool {
 	w, _ := c.Size()
-	return w >= 1000
+	return w >= 1100
 }
 
 // ---- KPI band ----
@@ -387,11 +388,14 @@ func (s *uiState) recentCard(c *gui.Context) {
 			}
 			return i
 		}
-		// The table scrolls inside the surface; the height is the rows' own,
-		// capped so the card never runs past the window.
-		height := float32(len(rows))*38 + 32
-		if height > 260 {
-			height = 260
+		// The table scrolls inside the surface; size it to a whole number of
+		// 44px rows plus the 32px header. The old flat 260px cap cut the fifth
+		// row in half (it was written for 38px rows) — never leave a partial
+		// row as the last thing the card shows.
+		const recentHeader, recentRow = 32, 44
+		height := recentHeader + float32(len(rows))*recentRow
+		if whole := float32(recentHeader + 5*recentRow); height > whole {
+			height = whole
 		}
 		gui.Table(c, &s.recentTable, []gui.TableColumn{
 			{Title: "时间", Width: 72},
@@ -415,10 +419,10 @@ func (s *uiState) recentCard(c *gui.Context) {
 				name := s.modelDisplayName(entry.Model)
 				gui.Column(c).Gap(0).Children(func() {
 					gui.Text(c, name).FontSize(fsBody).LineHeight(1.25).
-						TextColor(primary).SingleLine()
+						TextColor(primary).SingleLine().Tooltip(name)
 					if name != entry.Model {
 						gui.Text(c, entry.Model).FontSize(fsMicro).LineHeight(1.25).
-							TextColor(secondary).SingleLine()
+							TextColor(secondary).SingleLine().Tooltip(entry.Model)
 					}
 				})
 			case 2:

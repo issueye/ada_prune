@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"math"
+	"regexp"
 	"testing"
 	"time"
 
@@ -192,14 +194,14 @@ func TestPortraitWidthFoldsTheRail(t *testing.T) {
 			t.Fatalf("the wrapped KPI band is missing %q; texts: %v", label, tt.Texts())
 		}
 	}
-	// The log drawer never claims its wide column at this width.
+	// The detail drawer stays closed until a row is chosen.
 	state.page = "/logs"
 	if err := state.refresh(); err != nil {
 		t.Fatalf("refresh logs: %v", err)
 	}
 	tt.Frame()
 	if tt.HasText("请求详情") {
-		t.Fatal("the wide drawer must stay closed until a row is chosen")
+		t.Fatal("the detail drawer must stay closed until a row is chosen")
 	}
 }
 
@@ -313,5 +315,190 @@ func TestNarrowModelFiltersWrap(t *testing.T) {
 	}
 	if _, ok := tt.Find("2 可路由 / 2"); !ok {
 		t.Fatal("the routable count is missing at 720px")
+	}
+}
+
+// TestNarrowModelCardsShowWholePrices pins the narrow model grid: below 900 a
+// two-column grid gives each card enough width that its prices are readable
+// instead of collapsing to "$0...." (the three-column grid only fits at the
+// standard window).
+func TestNarrowModelCardsShowWholePrices(t *testing.T) {
+	state, tt := newTester(t)
+	seedDemoData(t, state)
+	tt.SetSize(720, 640)
+	state.page = "/models"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh models: %v", err)
+	}
+	tt.Frame()
+
+	for _, price := range []string{"$0.50", "$1.50"} {
+		r, ok := tt.Find(price)
+		if !ok {
+			t.Fatalf("the price %q is missing; texts: %v", price, tt.Texts())
+		}
+		if r.W < 50 {
+			t.Fatalf("the price %q is clipped to %.0fpx at 720px", price, r.W)
+		}
+	}
+	first, _ := tt.Find("DeepSeek V4 Flash")
+	second, _ := tt.Find("GPT-5.6 Luna")
+	add, ok := tt.Find("或从上游拉取目录")
+	if !ok {
+		t.Fatalf("the add-model tile is missing; texts: %v", tt.Texts())
+	}
+	if second.Y != first.Y {
+		t.Fatalf("the first two cards should share the first row: %v vs %v", first, second)
+	}
+	if add.Y <= first.Y {
+		t.Fatalf("the add-model tile should move below the two cards at 720px: %v vs %v", add, first)
+	}
+}
+
+// TestDashboardRecentRowsFitWhole pins the recent card's height: all five
+// seeded recent rows fit, and no row is left clipped by the old 260px cap.
+func TestDashboardRecentRowsFitWhole(t *testing.T) {
+	state, tt := newTester(t)
+	seedDemoData(t, state)
+	state.page = "/"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh dashboard: %v", err)
+	}
+	tt.SetSize(1280, 860)
+	tt.Frame()
+
+	clock := regexp.MustCompile(`^\d\d:\d\d:\d\d$`)
+	rows := 0
+	for _, text := range tt.Texts() {
+		if !clock.MatchString(text) {
+			continue
+		}
+		rows++
+		r, ok := tt.Find(text)
+		if !ok || r.W == 0 || r.H == 0 {
+			t.Fatalf("recent row %q is clipped: box %+v", text, r)
+		}
+	}
+	if rows != 5 {
+		t.Fatalf("recent rows drawn = %d, want 5 (the dashboard's query limit)", rows)
+	}
+}
+
+// TestPageScrollDoesNotLeakAcrossPages pins page-scroll identity: scrolling
+// 设置 down and navigating to 客户端密钥 must start the new page at the top.
+// Without a per-page key the Scroll kept its offset, so at 720px a clipped
+// remnant of the models page ("2 可路由 / 2") was drawn over the key table.
+func TestPageScrollDoesNotLeakAcrossPages(t *testing.T) {
+	state, tt := newTester(t)
+	seedDemoData(t, state)
+	tt.SetSize(720, 640)
+
+	state.page = "/settings"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh settings: %v", err)
+	}
+	tt.Frame()
+	before, ok := tt.Find("生效方式")
+	if !ok {
+		t.Fatal("the settings effective section is missing")
+	}
+	tt.Scroll(400, 400, 0, 500)
+	tt.Frame()
+	after, _ := tt.Find("生效方式")
+	if after.Y >= before.Y {
+		t.Fatalf("the settings page did not scroll: %v -> %v", before, after)
+	}
+
+	state.page = "/keys"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh keys: %v", err)
+	}
+	tt.Frame()
+	leaked, ok := tt.Find("codex-local")
+	if !ok {
+		t.Fatal("the key row is missing after navigation")
+	}
+
+	// A fresh visit to the same page is the reference: it starts at the top.
+	state.page = "/about"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh about: %v", err)
+	}
+	tt.Frame()
+	state.page = "/keys"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh keys again: %v", err)
+	}
+	tt.Frame()
+	fresh, _ := tt.Find("codex-local")
+	if leaked.Y != fresh.Y {
+		t.Fatalf("keys inherited the previous page's scroll: row at %.1f, fresh %.1f",
+			leaked.Y, fresh.Y)
+	}
+}
+
+// TestUsageKpiBandWrapsItsSixReadings pins the six-reading band: at 1000 the
+// single row clipped the 请求 tile's average hint to "平均 1,655 token⋅…".
+// Six readings wrap 3+3 until the 1280 band is wide enough for every hint;
+// the five-reading dashboard band still fits its 1000 slot.
+func TestUsageKpiBandWrapsItsSixReadings(t *testing.T) {
+	state, tt := newTester(t)
+	seedDemoData(t, state)
+	tt.SetSize(1000, 700)
+	state.page = "/usage"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh usage: %v", err)
+	}
+	tt.Frame()
+
+	hint, ok := tt.Find("平均 1,655 token / 次")
+	if !ok {
+		t.Fatalf("the average hint is missing; texts: %v", tt.Texts())
+	}
+	if hint.W < 130 {
+		t.Fatalf("the usage average hint is clipped at 1000: %.0fpx", hint.W)
+	}
+	first, _ := tt.Find("输入 TOKEN")
+	second, _ := tt.Find("缓存 TOKEN")
+	if second.Y <= first.Y {
+		t.Fatalf("six usage readings should wrap 3+3 at 1000: first %v, second %v", first, second)
+	}
+
+	tt.SetSize(1280, 860)
+	tt.Frame()
+	first, _ = tt.Find("输入 TOKEN")
+	second, _ = tt.Find("缓存 TOKEN")
+	if math.Abs(float64(first.Y-second.Y)) > 1 {
+		t.Fatalf("the six readings should share one band at 1280: %v, %v", first, second)
+	}
+}
+
+// TestDashboardStacksAt1000 pins the dashboard's pair threshold: at 1000 the
+// old pair squeezed the recent table to ~420px and clipped every model name.
+// It stacks until 1100, where the pair fits again.
+func TestDashboardStacksAt1000(t *testing.T) {
+	state, tt := newTester(t)
+	seedDemoData(t, state)
+	tt.SetSize(1000, 700)
+	state.page = "/"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	tt.Frame()
+	chart, ok := tt.Find("24 小时流量")
+	if !ok {
+		t.Fatal("the traffic chart card is missing")
+	}
+	health, _ := tt.Find("上游健康")
+	if health.Y <= chart.Y+chart.H {
+		t.Fatalf("the dashboard should stack below 1100: chart %v, health %v", chart, health)
+	}
+
+	tt.SetSize(1100, 800)
+	tt.Frame()
+	chart, _ = tt.Find("24 小时流量")
+	health, _ = tt.Find("上游健康")
+	if math.Abs(float64(health.Y-chart.Y)) > 1 {
+		t.Fatalf("the dashboard pair should return at 1100: chart %v, health %v", chart, health)
 	}
 }

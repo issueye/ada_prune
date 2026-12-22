@@ -573,25 +573,304 @@ func TestRoutableReasonRendersLocalized(t *testing.T) {
 	}
 }
 
-func TestLogDrawerOnWideWindow(t *testing.T) {
+// TestLogRowClickOpensDetailDrawer pins the request log's detail affordance:
+// clicking a request opens a modal drawer on the right, never an inline panel
+// below the table, at both the narrow and the standard width. The close
+// button, Escape and a click on the backdrop all dismiss it, while a click on
+// the panel itself does not.
+func TestLogRowClickOpensDetailDrawer(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		width int
+	}{{"narrow", 768}, {"wide", 1440}} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, tt := newTester(t)
+			seedDemoData(t, state)
+			tt.SetSize(tc.width, 900)
+
+			state.page = "/logs"
+			if err := state.refresh(); err != nil {
+				t.Fatalf("refresh: %v", err)
+			}
+			tt.Frame()
+
+			row, ok := tt.Find("502")
+			if !ok {
+				t.Fatalf("the failed request row is missing; texts: %v", tt.Texts())
+			}
+			if err := tt.Click("502"); err != nil {
+				t.Fatalf("click the request: %v", err)
+			}
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+			if state.logSel != 4 {
+				t.Fatalf("logSel = %d, want 4 after clicking the failed row", state.logSel)
+			}
+			// The drawer is modal: a page shortcut must not act on the list
+			// underneath it while it is open.
+			tt.Key(gui.Cmd, gui.Key1)
+			tt.Frame()
+			if state.page != "/logs" {
+				t.Fatalf("a page shortcut moved under the open drawer: page = %q", state.page)
+			}
+
+			title, ok := tt.Find("请求详情")
+			if !ok {
+				t.Fatalf("clicking a request should open the detail drawer; texts: %v", tt.Texts())
+			}
+			// The drawer is a right-edge overlay at the top of the window, not
+			// the old inline panel which sat under the table at the left.
+			if title.X <= float32(tc.width)/2 {
+				t.Fatalf("the drawer should sit in the right half: title %+v", title)
+			}
+			if title.Y >= row.Y {
+				t.Fatalf("the detail should overlay above the list: title %+v, row %+v", title, row)
+			}
+			for _, text := range []string{"上游", "时间线", "用量与费用", "upstream_stream_error"} {
+				if !tt.HasText(text) {
+					t.Fatalf("the drawer is missing %q; texts: %v", text, tt.Texts())
+				}
+			}
+
+			// The close button dismisses it, and its exit transition settles.
+			if err := tt.Click("关闭请求详情"); err != nil {
+				t.Fatalf("close the drawer: %v", err)
+			}
+			if state.logSel != -1 {
+				t.Fatalf("logSel = %d, want -1 after closing the drawer", state.logSel)
+			}
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+			if tt.HasText("请求详情") {
+				t.Fatal("the drawer should be gone after its exit transition")
+			}
+
+			// Escape dismisses the reopened drawer.
+			if err := tt.Click("502"); err != nil {
+				t.Fatalf("reopen the drawer: %v", err)
+			}
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+			if state.logSel != 4 {
+				t.Fatalf("logSel = %d, want 4 after reopening", state.logSel)
+			}
+			tt.Key(0, gui.KeyEscape)
+			tt.Frame()
+			if state.logSel != -1 {
+				t.Fatalf("Escape should close the drawer; logSel = %d", state.logSel)
+			}
+			tt.Advance(250 * time.Millisecond)
+
+			// A press on the dimmed backdrop dismisses it; a press inside the
+			// panel (its blank header face) does not.
+			if err := tt.Click("502"); err != nil {
+				t.Fatalf("reopen for the backdrop test: %v", err)
+			}
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+			if title, ok = tt.Find("请求详情"); ok {
+				tt.ClickAt(title.X+title.W/2, title.Y+title.H/2)
+				tt.Frame()
+				if state.logSel != 4 {
+					t.Fatal("a click on the panel must not dismiss the drawer")
+				}
+			} else {
+				t.Fatal("the reopened drawer title is missing")
+			}
+			tt.ClickAt(24, 300)
+			tt.Frame()
+			if state.logSel != -1 {
+				t.Fatalf("a backdrop click should close the drawer; logSel = %d", state.logSel)
+			}
+		})
+	}
+}
+
+// TestProviderRowClickOpensDetailDrawer pins the provider page's detail
+// affordance: clicking a provider opens the same modal right-edge drawer the
+// request log uses, at both widths, instead of an inline column or a panel
+// below the list. The close button, Escape and the backdrop dismiss it.
+func TestProviderRowClickOpensDetailDrawer(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		width int
+	}{{"narrow", 768}, {"wide", 1440}} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, tt := newTester(t)
+			seedDemoData(t, state)
+			tt.SetSize(tc.width, 900)
+
+			state.page = "/providers"
+			if err := state.refresh(); err != nil {
+				t.Fatalf("refresh: %v", err)
+			}
+			tt.Frame()
+
+			row, ok := tt.Find("OpenAI 主号")
+			if !ok {
+				t.Fatalf("the provider row is missing; texts: %v", tt.Texts())
+			}
+			if err := tt.Click("OpenAI 主号"); err != nil {
+				t.Fatalf("click the provider: %v", err)
+			}
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+			if state.providerSel != 0 {
+				t.Fatalf("providerSel = %d, want 0 after clicking the row", state.providerSel)
+			}
+
+			drawer, ok := tt.Find("供应商详情")
+			if !ok {
+				t.Fatalf("clicking a provider should open the detail drawer; texts: %v", tt.Texts())
+			}
+			// The drawer is an overlay anchored to the right edge and the top
+			// of the window, not the old inline column or below-table panel.
+			if drawer.X <= float32(tc.width)/3 || drawer.Y >= row.Y {
+				t.Fatalf("the drawer should be a right-edge overlay: drawer %+v, row %+v",
+					drawer, row)
+			}
+			if drawer.X+drawer.W < float32(tc.width)-24 {
+				t.Fatalf("the drawer should reach the window's right edge: %+v", drawer)
+			}
+			for _, text := range []string{"适配器能力", "基础地址", "凭据 · 1",
+				"模型 · 2 / 2 可路由"} {
+				if !tt.HasText(text) {
+					t.Fatalf("the drawer is missing %q; texts: %v", text, tt.Texts())
+				}
+			}
+
+			// The drawer is modal: a page shortcut must not act underneath it.
+			tt.Key(gui.Cmd, gui.Key1)
+			tt.Frame()
+			if state.page != "/providers" {
+				t.Fatalf("a page shortcut moved under the open drawer: page = %q", state.page)
+			}
+
+			// Escape dismisses it.
+			tt.Key(0, gui.KeyEscape)
+			tt.Frame()
+			if state.providerSel != -1 {
+				t.Fatalf("Escape should close the drawer; providerSel = %d", state.providerSel)
+			}
+			tt.Advance(250 * time.Millisecond)
+			if tt.HasText("供应商详情") {
+				t.Fatal("the drawer should be gone after its exit transition")
+			}
+
+			// The close button dismisses the reopened drawer.
+			if err := tt.Click("OpenAI 主号"); err != nil {
+				t.Fatalf("reopen the drawer: %v", err)
+			}
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+			if err := tt.Click("关闭供应商详情"); err != nil {
+				t.Fatalf("close the provider drawer: %v", err)
+			}
+			if state.providerSel != -1 {
+				t.Fatalf("providerSel = %d, want -1 after closing", state.providerSel)
+			}
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+
+			// A press on the dimmed backdrop dismisses it; a press inside the
+			// drawer body does not.
+			if err := tt.Click("OpenAI 主号"); err != nil {
+				t.Fatalf("reopen for the backdrop test: %v", err)
+			}
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+			if body, ok := tt.Find("适配器能力"); ok {
+				tt.ClickAt(body.X+body.W/2, body.Y+body.H/2)
+				tt.Frame()
+				if state.providerSel != 0 {
+					t.Fatal("a click inside the drawer must not dismiss it")
+				}
+			} else {
+				t.Fatal("the reopened drawer body is missing")
+			}
+			tt.ClickAt(24, 300)
+			tt.Frame()
+			if state.providerSel != -1 {
+				t.Fatalf("a backdrop click should close the drawer; providerSel = %d", state.providerSel)
+			}
+		})
+	}
+}
+
+// TestProviderDrawerSelectionSurvivesRefreshByID pins the refresh contract for
+// the provider drawer: a background reload keeps the drawer on the same
+// provider (matched by id, not by index), and deleting that provider closes
+// the drawer instead of silently showing the row that slides into its index.
+func TestProviderDrawerSelectionSurvivesRefreshByID(t *testing.T) {
 	state, tt := newTester(t)
 	seedDemoData(t, state)
-	tt.SetSize(1440, 900)
+	ctx := context.Background()
+	for _, name := range []string{"待删甲", "待删乙"} {
+		if _, err := state.app.Admin.CreateProvider(ctx, admin.ProviderInput{
+			Name: name, Kind: "openai_compatible", BaseURL: "https://api.example.com",
+		}); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+	}
 
-	state.page = "/logs"
+	state.page = "/providers"
 	if err := state.refresh(); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
-	state.logSel = 0
 	tt.Frame()
+	idx := -1
+	for i, p := range state.providers {
+		if p.Name == "待删甲" {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("待删甲 is missing; providers: %v", state.providers)
+	}
+	state.providerSel = idx
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 
-	if !tt.HasText("请求详情") {
-		t.Fatalf("wide windows should use the drawer; texts: %v", tt.Texts())
+	// A quiet refresh must keep the drawer on 待删甲 even if its index moves
+	// (deleting a provider before it shifts every row after the deletion).
+	state.refresh()
+	tt.Frame()
+	if state.providerSel != idx || state.providers[state.providerSel].Name != "待删甲" {
+		t.Fatalf("selection after refresh = %d, want the same provider at %d", state.providerSel, idx)
 	}
-	if err := tt.Click("关闭请求详情"); err != nil {
-		t.Fatalf("close drawer: %v", err)
+
+	state.deleteProvider(idx)
+	tt.Frame()
+	if !state.confirmOpen {
+		t.Fatal("deleting the selected provider should ask for confirmation first")
 	}
-	if state.logSel != -1 {
-		t.Fatalf("logSel = %d, want -1 after closing the drawer", state.logSel)
+	if err := tt.Click("删除"); err != nil {
+		t.Fatalf("confirm delete: %v", err)
+	}
+	tt.Frame()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := state.refresh(); err != nil {
+			t.Fatalf("refresh: %v", err)
+		}
+		if len(state.providers) == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(state.providers) != 2 {
+		t.Fatal("confirming 删除 should remove 待删甲")
+	}
+	if state.providerSel != -1 {
+		t.Fatalf("the deleted provider's drawer stayed open on selection %d (%q)",
+			state.providerSel, state.providers[state.providerSel].Name)
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
+	if tt.HasText("供应商详情") {
+		t.Fatalf("the drawer should close with its provider; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("待删乙") {
+		t.Fatal("the surviving provider row should still be on the list")
 	}
 }

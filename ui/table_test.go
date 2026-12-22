@@ -8,8 +8,8 @@ import (
 )
 
 // TestTableRowActionsDropdown pins the interaction model of the gateway pages:
-// each row carries a compact dropdown of actions, and the detail panel under the
-// table is read-only.
+// each row carries a compact dropdown of actions, and the detail drawer the row
+// opens is read-only apart from its own action bar.
 //
 // The trigger fits a text row and its menu is a window overlay, so the table
 // still lays out every row at a uniform height.
@@ -27,17 +27,24 @@ func TestTableRowActionsDropdown(t *testing.T) {
 		t.Fatalf("the provider row is missing; texts: %v", tt.Texts())
 	}
 
-	// Choosing the row reveals its read-only detail panel.
+	// Choosing the row opens its read-only detail drawer.
 	if err := tt.Click("OpenAI 主号"); err != nil {
 		t.Fatalf("click row: %v", err)
 	}
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 	if state.providerSel != 0 {
 		t.Fatalf("selected row = %d, want 0", state.providerSel)
 	}
 	if !tt.HasText("基础地址") {
-		t.Fatalf("detail panel is missing; texts: %v", tt.Texts())
+		t.Fatalf("detail drawer is missing; texts: %v", tt.Texts())
 	}
+	// The drawer is modal: close it before working the row's own dropdown.
+	if err := tt.Click("关闭供应商详情"); err != nil {
+		t.Fatalf("close provider drawer: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 
 	// The row's dropdown carries the actions.
 	if err := tt.Click("更多"); err != nil {
@@ -60,9 +67,14 @@ func TestTableRowActionsDropdown(t *testing.T) {
 		t.Fatal("closing the row menu must not open the confirm dialog")
 	}
 
-	// The detail card's action bar carries the same moves: 停用 disables the
+	// The detail drawer's action bar carries the same moves: 停用 disables the
 	// provider. The action writes off the main thread; without a window the
 	// result lands only in the store, so poll a refresh for it.
+	if err := tt.Click("OpenAI 主号"); err != nil {
+		t.Fatalf("reopen the detail drawer: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 	if err := tt.Click("停用"); err != nil {
 		t.Fatalf("click the detail bar's 停用: %v", err)
 	}
@@ -92,6 +104,7 @@ func TestTableRowActionsDropdown(t *testing.T) {
 		t.Fatalf("refresh: %v", err)
 	}
 	tt.Frame()
+	tt.Advance(250 * time.Millisecond)
 	if !tt.HasText("没有匹配的模型") {
 		t.Fatalf("empty state is missing; texts: %v", tt.Texts())
 	}

@@ -411,3 +411,36 @@ RENDER_UI=1 go test ./ui -run TestRenderPages   # 更新 build/ui/*.png
 - `build/ui/settings.png` / `usage.png` / `credentials.png` / `endpoints.png`
 
 截图仅用于评审，不参与断言；像素级回归不在本期范围。
+
+---
+
+## 10. 第二轮评审：P14 / Onevra 之后（2026-12-22）
+
+评审方式：在 1280×860（标准）、1000×700 与 720×640（最小窗）逐屏看
+`RENDER_UI=1` 渲染图，并对照 `ui.NewTester` 走查选中、关闭、刷新与删除。
+结论：Onevra 的纸面 / 陶土 token 与控件已统一视觉；本轮剩下的是
+**详情与列表争宽、切页状态互串、窄窗按整数裁切** 三类问题。
+
+### 10.1 发现与优化
+
+| # | 发现（证据） | 优化（落点） |
+| --- | --- | --- |
+| R1 | **详情与列表争宽**：供应商详情固定 400px 一列，1280 窗的列表只剩 3/5 宽；日志详情仅 ≥1360 在右侧，1280 落到表下，窄窗再丢列——同一操作随窗宽换位置 | 新增 `ui/drawer.go` 的 `modalDrawer`：请求日志与供应商共用右侧模态抽屉（360 / 400 DIP）。暗色遮罩、180ms 淡入 + 滑入、标题栏 ✕ / `Esc` / 遮罩关闭、正文滚动页脚固定；列表保持全宽、选中行仍高亮。打开时 `dialogOpen()` 让窗口快捷键让位（`logs.go`、`providers.go`、`state.go`） |
+| R2 | **切页继承滚动偏移**：修复前 720 宽的客户端密钥页上，模型页的「2 可路由 / 2」残影压在 `codex-local` 行上（可复现） | `pageScroll` 的 `Scroll` 加 `.Key(s.page)`：每页自己的滚动身份，切页从顶部开始（`chrome.go`）；回归 `TestPageScrollDoesNotLeakAcrossPages` |
+| R3 | **模型卡片 720 裁字**：三列时每张约 180px，`$0.50` 被裁成 `$0....`、`$1.50` 同样 | 视宽 <900 时 `ui.Grid` 改两列（`models.go`）；720 下价格宽从 34px 回到 69px。回归 `TestNarrowModelCardsShowWholePrices` |
+| R4 | **总览·最近请求半行裁切**：表格 260px 上限按 38px 行高写，实际行高 44px，五条请求只完整露出 4 条、第 5 条被腰斩 | 按 32px 表头 + 44px 整行计算，上限 5 行 = 252px，五条全显示（`dashboard.go`）。回归 `TestDashboardRecentRowsFitWhole` |
+| R5 | **删除供应商后抽屉滑到下一行**：选中态只按数组索引保留，删掉当前供应商后旧索引仍合法，打开的详情突然换成别的供应商 | `/providers` 的 `apply` 与日志一样按 id 匹配选中项：刷新/重排仍指同一对象，对象消失即关闭（`state_load.go`）；`dialogOpen()` 改用 `logDetailOpen()` / `providerDetailOpen()` 的带边界检查，残留下标不再阻塞快捷键（`drawer.go`、`state.go`）。回归 `TestProviderDrawerSelectionSurvivesRefreshByID` |
+| R6 | **1000 宽总览两列挤表**：两列时左卡只有 ~420px，最近请求表的「DeepSeek V4 Fl…」「OpenAI 主号/deep…」都被裁字 | 总览 / 关于等的双列阈值 1000→1100（`twoColumn`）；1000 宽改单列，1100 起恢复双列。回归 `TestDashboardStacksAt1000` |
+| R7 | **1000 宽用量六格 KPI 裁提示**：六个读数挤一行，首格「平均 1,655 token / 次」只有 90.5px（完整 ~137px） | `kpiStrip` 对 6 格读数在 <1280 时强制 3+3；五格带在 ≥1000 仍单行。回归 `TestUsageKpiBandWrapsItsSixReadings` |
+| R8 | **模型名截断没有补读手段**：1000–1100 宽的总览 / 日志模型列里公开 ID 仍会被截断 | 显示名与公开 ID 的文本各加 `Tooltip`，悬停 / 聚焦可读全（`dashboard.go`、`logs.go`） |
+
+### 10.2 验证
+
+- 新回归用例：`TestLogRowClickOpensDetailDrawer`、`TestProviderRowClickOpensDetailDrawer`、
+  `TestProviderDrawerSelectionSurvivesRefreshByID`、`TestPageScrollDoesNotLeakAcrossPages`、
+  `TestNarrowModelCardsShowWholePrices`、`TestDashboardRecentRowsFitWhole`、
+  `TestDashboardStacksAt1000`、`TestUsageKpiBandWrapsItsSixReadings`；
+- `gofmt -l .` 为空，`go vet ./...`、`go test ./...` 全绿；
+- `RENDER_UI=1 go test ./ui -run 'TestRenderPages|TestRenderNarrowPages'` 重新生成
+  `build/ui/*.png`，本轮的 720 屏（keys / models）与 `dashboard.png` 已按上述修正
+  逐张确认。

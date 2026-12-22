@@ -9,12 +9,13 @@
 //	theme.go      "白纸 · 发丝线" light and dark tokens
 //	icons.go      24px stroke SVG set
 //	components.go shared surfaces: panels, rows, pills, instruments, empty states
+//	drawer.go     shared right-edge detail drawer for requests and providers
 //	format.go     number, money, duration and mask formatting
 //	forms.go      field helpers shared by settings and provider forms
 //	dashboard.go  overview: instrument band, 24h traffic, provider health
-//	logs.go       request log: filters, table, pager, detail
+//	logs.go       request log: filters, table, pager, detail drawer content
 //	usage.go      usage: token summaries and trend
-//	providers.go  provider list and selected detail
+//	providers.go  provider list and detail drawer content
 //	provider_form.go provider create/edit dialog
 //	models.go     model catalogue cards, forms and discovery
 //	routes.go     route-model list and members

@@ -113,7 +113,14 @@ func (s *uiState) modelsPage(c *gui.Context) {
 			return
 		}
 
-		gui.Grid(c).FillWidth().Columns(3).Gap(spM).Children(func() {
+		// Three columns is the wide reading; at the minimum window a card is
+		// only ~180px, which clips the price numerals ("$0...."). Use two
+		// columns below 900 so every price and context line stays readable.
+		columns := 3
+		if w, _ := c.Size(); w < 900 {
+			columns = 2
+		}
+		gui.Grid(c).FillWidth().Columns(columns).Gap(spM).Children(func() {
 			for i, m := range rows {
 				s.modelCard(c, i, m)
 			}
