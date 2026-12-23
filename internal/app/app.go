@@ -212,7 +212,16 @@ func (a *App) ListenScanning(host string, port int) (net.Listener, int, error) {
 }
 
 // Serve runs the HTTP server on ln until it is shut down.
+//
+// The admin API is unauthenticated without a token, which is only safe on a
+// loopback listener. Serving a non-loopback address without
+// PRUNE_ADMIN_TOKEN is refused outright: a warning in a log nobody reads is
+// not a guardrail, and the data plane's client keys do not protect the
+// control plane beside them.
 func (a *App) Serve(ln net.Listener) error {
+	if a.adminToken == "" && !isLoopbackAddr(ln.Addr()) {
+		return fmt.Errorf("app: refusing to serve on non-loopback address %s without PRUNE_ADMIN_TOKEN: set PRUNE_ADMIN_TOKEN or bind a loopback host", ln.Addr())
+	}
 	a.httpServer = &http.Server{
 		Handler:           a.Server.Handler(),
 		IdleTimeout:       a.keepAlive,
@@ -227,14 +236,17 @@ func (a *App) Serve(ln net.Listener) error {
 		"degraded":         a.Store.Degraded(),
 		"keepAliveTimeout": a.keepAlive.String(),
 	})
-	if a.adminToken == "" {
+	switch {
+	case a.adminToken == "":
+		// Serve already refused a non-loopback listener in this state, so
+		// this line only ever describes a loopback bind.
 		a.Log.Info("Admin API is open (loopback only). Set PRUNE_ADMIN_TOKEN to require a bearer token.", nil)
-	}
-	if !isLoopbackHost(a.Cfg.Get().Host) {
-		a.Log.Warn("Non-loopback host: the admin API is reachable from the network", map[string]any{
-			"host": a.Cfg.Get().Host,
-			"hint": "only expose this on a trusted network, and set PRUNE_ADMIN_TOKEN",
+	case !isLoopbackAddr(ln.Addr()):
+		a.Log.Warn("Non-loopback host: the admin API is reachable from the network and requires PRUNE_ADMIN_TOKEN", map[string]any{
+			"addr": ln.Addr().String(),
 		})
+	default:
+		a.Log.Info("Admin API requires PRUNE_ADMIN_TOKEN.", nil)
 	}
 	if a.Store.Degraded() {
 		a.Log.Warn("Storage is degraded: nothing will persist after this process exits", nil)
@@ -336,10 +348,11 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func isLoopbackHost(host string) bool {
-	switch host {
-	case "127.0.0.1", "localhost", "::1", "[::1]":
-		return true
-	}
-	return false
+// isLoopbackAddr reports whether a bound listener address is loopback-only.
+// The unspecified addresses (0.0.0.0, ::) are not: they accept from every
+// interface. Judging the bound address rather than the configured host keeps
+// the guardrail honest when the two disagree.
+func isLoopbackAddr(addr net.Addr) bool {
+	tcp, ok := addr.(*net.TCPAddr)
+	return ok && tcp.IP.IsLoopback()
 }

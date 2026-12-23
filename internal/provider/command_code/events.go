@@ -20,20 +20,10 @@ import (
 // incomplete, and reporting "stop" for them would be a lie.
 var ErrTruncated = errors.New("command_code: upstream stream ended without a complete finish")
 
-// StreamError is an error event delivered inside a stream.
-type StreamError struct {
-	Status  int
-	Code    string
-	Message string
-	Verdict gateway.QuotaVerdict
-}
-
-func (e *StreamError) Error() string {
-	if e.Code != "" {
-		return fmt.Sprintf("command_code: upstream error %s: %s", e.Code, e.Message)
-	}
-	return "command_code: upstream error: " + e.Message
-}
+// StreamError is an error event delivered inside a stream. It aliases the
+// gateway's neutral carrier so the relay can consume the quota verdict
+// without importing this package.
+type StreamError = gateway.UpstreamError
 
 // Event is one line of the upstream's NDJSON response. Pointer and raw fields
 // keep "absent" distinct from "zero", which matters for usage.

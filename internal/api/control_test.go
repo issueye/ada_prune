@@ -652,6 +652,25 @@ func TestExportNeverContainsSecrets(t *testing.T) {
 		createdToken = body["token"].(string)
 	}
 
+	// A provider whose proxy, headers and adapter config all carry secrets:
+	// the export must redact every one of them, not just credential secrets.
+	if status, body := adminCall(t, srv, http.MethodPost, "/admin/api/providers", map[string]any{
+		"name":     "with secrets",
+		"kind":     "command_code",
+		"baseUrl":  upstream.URL,
+		"proxyUrl": "http://proxyuser:proxy-pass-123@127.0.0.1:7890",
+		"extraHeaders": map[string]any{
+			"Authorization": "Bearer header-secret-456",
+			"x-team":        "core",
+		},
+		"adapterConfig": map[string]any{
+			"cliMode":         "agent",
+			"fingerprintSalt": "salt-secret-789",
+		},
+	}); status != http.StatusCreated {
+		t.Fatalf("create provider with secrets: %d %v", status, body)
+	}
+
 	status, body := adminCall(t, srv, http.MethodGet, "/admin/api/export", nil)
 	if status != http.StatusOK {
 		t.Fatalf("export: status = %d", status)
@@ -659,6 +678,14 @@ func TestExportNeverContainsSecrets(t *testing.T) {
 	raw := mustJSON(t, body)
 	if strings.Contains(raw, secret) {
 		t.Fatal("the export contains a plaintext credential secret")
+	}
+	for _, leaked := range []string{"proxy-pass-123", "header-secret-456", "salt-secret-789"} {
+		if strings.Contains(raw, leaked) {
+			t.Fatalf("the export contains %q in plaintext", leaked)
+		}
+	}
+	if !strings.Contains(raw, "core") {
+		t.Fatal("the export should keep non-sensitive header values")
 	}
 	if createdToken != "" && strings.Contains(raw, createdToken) {
 		t.Fatal("the export contains a plaintext client key")

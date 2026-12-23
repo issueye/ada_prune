@@ -45,7 +45,7 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 
 | 面 | 凭据 | 免鉴权 |
 | :--- | :--- | :--- |
-| 控制面 `/admin/api/*` | `Authorization: Bearer <PRUNE_ADMIN_TOKEN>` 或 `?token=` | 未设 token 时全放行（仅回环地址） |
+| 控制面 `/admin/api/*` | `Authorization: Bearer <PRUNE_ADMIN_TOKEN>` 或 `?token=` | 未设 token 时全放行，但仅限回环监听；非回环监听且未设 token 时服务拒绝启动 |
 | 数据面 `/v1/*` | `Authorization: Bearer sk-prune-*` 或 `x-api-key` | `endpoint.auth_required=false` 或 `allowAnonymous=true` |
 
 - 控制面写操作（非 GET/HEAD）校验 `Origin` 与 `Host` 同源；
@@ -499,7 +499,7 @@ data: {"id":9002,"ts":1793500001000,"endpoint":"/v1/messages","statusCode":200,.
 | 变量 | 说明 |
 | :--- | :--- |
 | `PRUNE_DATA_DIR` | 数据目录 |
-| `PRUNE_ADMIN_TOKEN` | 管理面令牌 |
+| `PRUNE_ADMIN_TOKEN` | 管理面令牌；非回环监听时必填，否则拒绝启动 |
 | `PRUNE_HOST` / `PRUNE_PORT` | 监听地址 |
 | `PRUNE_MAX_INFLIGHT` | 全局在途上限 |
 | `PRUNE_KEEPALIVE_TIMEOUT_MS` | keep-alive |

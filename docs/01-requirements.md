@@ -206,7 +206,7 @@
 | 级别 | 凭据 | 说明 |
 | :--- | :--- | :--- |
 | 本机 Open | 无（默认） | 仅监听 `127.0.0.1` 时默认放行 |
-| 令牌 | `PRUNE_ADMIN_TOKEN`（`Authorization: Bearer` 或 `?token=`） | 设了就强制；非回环监听时启动日志告警 |
+| 令牌 | `PRUNE_ADMIN_TOKEN`（`Authorization: Bearer` 或 `?token=`） | 设了就强制；**非回环监听且未设令牌时拒绝启动**（按实际绑定地址判断），设了令牌的非回环监听启动时告警 |
 | 数据面 | `Authorization: Bearer sk-prune-*` / `x-api-key` | 客户端密钥；`endpoint.auth_required=false` 时允许匿名（仅限内网） |
 
 > 若未来需要多用户/多租户，再按 [05 §2](05-api-contract.md) 预留的 `creator` 字段扩展，本期不做。

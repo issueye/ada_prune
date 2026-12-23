@@ -8,13 +8,16 @@ package admin
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/learningdog1/ada_prune/internal/config"
 	"github.com/learningdog1/ada_prune/internal/logging"
 	"github.com/learningdog1/ada_prune/internal/paths"
 	"github.com/learningdog1/ada_prune/internal/provider"
+	"github.com/learningdog1/ada_prune/internal/secretbox"
 	"github.com/learningdog1/ada_prune/internal/store"
 	"github.com/learningdog1/ada_prune/internal/version"
 )
@@ -224,11 +227,124 @@ type ExportBundle struct {
 	Version     string             `json:"version"`
 	ExportedAt  int64              `json:"exportedAt"`
 	Settings    map[string]any     `json:"settings"`
-	Providers   []store.Provider   `json:"providers"`
+	Providers   []ExportProvider   `json:"providers"`
 	Credentials []ExportCredential `json:"credentials"`
 	Models      []store.Model      `json:"models"`
 	ClientKeys  []ExportClientKey  `json:"clientKeys"`
 	Endpoints   []store.Endpoint   `json:"endpoints"`
+}
+
+// ExportProvider is a provider with its secret-bearing fields redacted: the
+// proxy password, sensitive extra-header values and secret adapter_config
+// values never leave in an export, matching the bundle's no-secrets promise.
+type ExportProvider struct {
+	ID            int64             `json:"id"`
+	Name          string            `json:"name"`
+	Kind          string            `json:"kind"`
+	BaseURL       string            `json:"baseUrl"`
+	Enabled       bool              `json:"enabled"`
+	Weight        int               `json:"weight"`
+	TimeoutMs     int               `json:"timeoutMs"`
+	ProxyURL      string            `json:"proxyUrl"`
+	ExtraHeaders  map[string]string `json:"extraHeaders"`
+	AdapterConfig map[string]any    `json:"adapterConfig"`
+	Remark        string            `json:"remark"`
+	CreatedAt     int64             `json:"createdAt"`
+	UpdatedAt     int64             `json:"updatedAt"`
+}
+
+// exportProvider redacts one provider for the bundle.
+func exportProvider(p store.Provider) ExportProvider {
+	return ExportProvider{
+		ID:            p.ID,
+		Name:          p.Name,
+		Kind:          p.Kind,
+		BaseURL:       p.BaseURL,
+		Enabled:       p.Enabled,
+		Weight:        p.Weight,
+		TimeoutMs:     p.TimeoutMs,
+		ProxyURL:      redactProxyURL(p.ProxyURL),
+		ExtraHeaders:  maskSensitiveHeaders(p.ExtraHeaders),
+		AdapterConfig: sanitizeConfigValue(p.AdapterConfig).(map[string]any),
+		Remark:        p.Remark,
+		CreatedAt:     p.CreatedAt,
+		UpdatedAt:     p.UpdatedAt,
+	}
+}
+
+// redactProxyURL replaces a proxy URL's password with ***. A value that does
+// not parse but still looks like it carries userinfo is hidden whole.
+func redactProxyURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		if strings.Contains(raw, "@") {
+			return "***"
+		}
+		return raw
+	}
+	if u.User != nil {
+		if _, hasPassword := u.User.Password(); hasPassword {
+			u.User = url.UserPassword(u.User.Username(), "***")
+		}
+	}
+	return u.String()
+}
+
+// sensitiveKey reports whether a header or config key names a secret by
+// convention. The match is deliberately broad: an export that masks one
+// harmless value costs less than one that leaks a credential.
+func sensitiveKey(key string) bool {
+	lower := strings.ToLower(key)
+	for _, marker := range []string{"authorization", "cookie", "secret", "token", "password", "passwd", "salt", "api-key", "apikey", "auth"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// maskSensitiveHeaders masks the values of secret-bearing headers, keeping
+// the header names so an import knows what to ask for again.
+func maskSensitiveHeaders(headers map[string]string) map[string]string {
+	if headers == nil {
+		return nil
+	}
+	out := make(map[string]string, len(headers))
+	for k, v := range headers {
+		if sensitiveKey(k) {
+			out[k] = secretbox.Mask(v)
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// sanitizeConfigValue deep-copies adapter_config, masking string values
+// whose key names a secret (fingerprintSalt and friends).
+func sanitizeConfigValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			if sensitiveKey(k) {
+				if text, ok := item.(string); ok && text != "" {
+					out[k] = secretbox.Mask(text)
+					continue
+				}
+			}
+			out[k] = sanitizeConfigValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = sanitizeConfigValue(item)
+		}
+		return out
+	default:
+		return value
+	}
 }
 
 // ExportCredential is a credential without its secret.
@@ -280,9 +396,11 @@ func (s *Service) Export(ctx context.Context) (ExportBundle, error) {
 		Version:    version.String(),
 		ExportedAt: time.Now().UnixMilli(),
 		Settings:   s.d.Cfg.FileView(),
-		Providers:  providers,
 		Models:     models,
 		Endpoints:  endpoints,
+	}
+	for _, p := range providers {
+		out.Providers = append(out.Providers, exportProvider(p))
 	}
 	for _, c := range credentials {
 		out.Credentials = append(out.Credentials, ExportCredential{

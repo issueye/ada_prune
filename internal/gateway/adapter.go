@@ -12,6 +12,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -328,6 +329,40 @@ type QuotaPolicy interface {
 	Classify(status int, body []byte) QuotaVerdict
 	// RotateOn reports whether a kind should retry on another credential.
 	RotateOn(kind QuotaKind) bool
+}
+
+// UpstreamError is an upstream failure an adapter decoded out of a 2xx body:
+// an error event inside a stream, or an error document where a completion was
+// expected. It is the neutral carrier for the quota verdict such failures
+// carry, so the relay can apply the same exhaustion bookkeeping it applies to
+// non-2xx refusals without knowing any vendor's error type. Adapters return
+// it (possibly wrapped) from DecodeStream and DecodeResponse.
+type UpstreamError struct {
+	// Status is the upstream-reported status code, 502 when none was reported.
+	Status int
+	// Code is the upstream's machine-readable error code, when it has one.
+	Code string
+	// Message is the upstream's own explanation.
+	Message string
+	// Verdict classifies the failure for quota purposes.
+	Verdict QuotaVerdict
+}
+
+// Error returns the upstream's explanation, prefixed by its code when present.
+func (e *UpstreamError) Error() string {
+	if e.Code != "" {
+		return "upstream error " + e.Code + ": " + e.Message
+	}
+	return "upstream error: " + e.Message
+}
+
+// QuotaVerdictOf extracts the quota verdict an UpstreamError carries.
+func QuotaVerdictOf(err error) (QuotaVerdict, bool) {
+	var upstreamErr *UpstreamError
+	if errors.As(err, &upstreamErr) {
+		return upstreamErr.Verdict, true
+	}
+	return QuotaVerdict{Kind: QuotaNone}, false
 }
 
 // StateStore is adapter-private persistence. Keys are scoped per provider, so an

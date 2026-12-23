@@ -23,6 +23,10 @@ type upstream struct {
 	mu sync.Mutex
 	// rejectSecrets makes the given bearer secrets answer 402.
 	rejectSecrets map[string]bool
+	// errorEventSecrets makes the given secret answer 200 with an in-band
+	// NDJSON error event carrying a 402, the way the real upstream reports
+	// exhaustion mid-stream.
+	errorEventSecrets map[string]bool
 	// truncate makes streams end after the text deltas, without a finish:
 	// the upstream died mid-answer.
 	truncate bool
@@ -45,14 +49,20 @@ func (u *upstream) truncating() bool {
 
 func newUpstream(t *testing.T) *upstream {
 	t.Helper()
-	u := &upstream{rejectSecrets: map[string]bool{}}
+	u := &upstream{rejectSecrets: map[string]bool{}, errorEventSecrets: map[string]bool{}}
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/alpha/generate") {
 			secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			u.mu.Lock()
 			u.calls = append(u.calls, secret)
 			reject := u.rejectSecrets[secret]
+			errorEvent := u.errorEventSecrets[secret]
 			u.mu.Unlock()
+			if errorEvent {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+				_, _ = io.WriteString(w, `{"type":"error","error":{"message":"no credit","code":"quota_exceeded","statusCode":402}}`+"\n")
+				return
+			}
 			if reject {
 				w.WriteHeader(http.StatusPaymentRequired)
 				_, _ = io.WriteString(w, `{"error":{"message":"no credit","code":"quota_exceeded"}}`)
@@ -95,6 +105,14 @@ func (u *upstream) reject(secret string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.rejectSecrets[secret] = true
+}
+
+// rejectInStream makes the secret fail with an in-band error event instead
+// of an HTTP refusal.
+func (u *upstream) rejectInStream(secret string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.errorEventSecrets[secret] = true
 }
 
 func (u *upstream) callSecrets() []string {
@@ -501,6 +519,75 @@ func TestCreditExhaustionRotatesCredentials(t *testing.T) {
 	}
 	if exhausted != 1 {
 		t.Fatalf("exhausted credentials = %d, want 1", exhausted)
+	}
+}
+
+// TestInBandCreditErrorMarksCredentialExhausted pins the quota loop for
+// failures decoded out of a 2xx body: an NDJSON error event carrying a 402
+// must persist the credential as exhausted on both the streaming and the
+// buffered path, so the next request rotates instead of retrying the dead
+// credential. The failing request itself cannot rotate (stream headers are
+// already gone; the buffered body is already read).
+func TestInBandCreditErrorMarksCredentialExhausted(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		name := "buffered"
+		if stream {
+			name = "streaming"
+		}
+		t.Run(name, func(t *testing.T) {
+			up := newUpstream(t)
+			s := newSocket(t, up.URL)
+			const main = "user_0123456789abcdef0123456789abcdef"
+			const second = "user_fedcba9876543210fedcba9876543210"
+			if status, body := adminCall(t, s.server, http.MethodPost, "/admin/api/credentials", map[string]any{
+				"providerId": 1, "name": "backup", "secret": second,
+			}); status != http.StatusCreated {
+				t.Fatalf("create backup credential: %d %v", status, body)
+			}
+			up.rejectInStream(main)
+
+			reqBody := map[string]any{
+				"model":    s.model,
+				"messages": []map[string]any{{"role": "user", "content": "hi"}},
+			}
+			if stream {
+				reqBody["stream"] = true
+			}
+			resp, body := postJSON(t, s, "/v1/chat/completions", reqBody)
+			if stream {
+				// Headers went out before the error event: 200 with an
+				// in-band error, never a success terminator.
+				if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "error") {
+					t.Fatalf("stream status = %d body = %s", resp.StatusCode, body)
+				}
+			} else if resp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("buffered status = %d body = %s", resp.StatusCode, body)
+			}
+
+			status, credentials := adminCall(t, s.server, http.MethodGet, "/admin/api/credentials?providerId=1", nil)
+			if status != http.StatusOK {
+				t.Fatalf("list credentials: %d", status)
+			}
+			var exhausted int
+			for _, raw := range credentials["rows"].([]any) {
+				if raw.(map[string]any)["status"] == "exhausted" {
+					exhausted++
+				}
+			}
+			if exhausted != 1 {
+				t.Fatalf("exhausted credentials = %d, want 1 after an in-band 402", exhausted)
+			}
+
+			// The next request must land on the backup, not the dead main.
+			resp, body = postJSON(t, s, "/v1/chat/completions", reqBody)
+			if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "hello") {
+				t.Fatalf("second request status = %d body = %s", resp.StatusCode, body)
+			}
+			secrets := up.callSecrets()
+			if secrets[len(secrets)-1] != second {
+				t.Fatalf("second request used %v, want the backup credential last", secrets)
+			}
+		})
 	}
 }
 

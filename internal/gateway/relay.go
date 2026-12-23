@@ -262,22 +262,7 @@ func (r *Relay) invoke(ctx context.Context, route *Route, req *ir.ChatRequest,
 			return nil, credential, MapUpstreamStatus(resp.StatusCode, []byte(body))
 		}
 
-		switch verdict.Kind {
-		case QuotaCredit:
-			if err := r.router.MarkCredentialExhausted(credential.ID); err != nil {
-				r.log.Warn("Cannot mark credential exhausted", map[string]any{
-					"credentialId": credential.ID, "error": err.Error(),
-				})
-			}
-			r.log.Warn("Upstream credit exhausted, rotating", map[string]any{
-				"credentialId": credential.ID, "provider": route.Provider.Name,
-			})
-		case QuotaWindow:
-			r.router.BlockWindow(credential.ID, verdict.Window, verdict.Until)
-			r.log.Warn("Upstream window exhausted, rotating", map[string]any{
-				"credentialId": credential.ID, "window": verdict.Window, "until": verdict.Until,
-			})
-		}
+		r.applyQuotaVerdict(route, credential, verdict)
 
 		if i == len(route.Credentials)-1 {
 			return nil, credential, MapUpstreamStatus(resp.StatusCode, []byte(body))
@@ -286,6 +271,40 @@ func (r *Relay) invoke(ctx context.Context, route *Route, req *ir.ChatRequest,
 
 	return nil, lastCredential, NewClientError(http.StatusTooManyRequests,
 		"no upstream credential is currently available")
+}
+
+// applyQuotaVerdict records what a quota verdict means for the credential:
+// credit exhaustion persists, a window block lives in memory until reset, and
+// a transient throttle records nothing. It is the single bookkeeping path for
+// every refusal shape — non-2xx in invoke, and error events decoded out of a
+// 2xx body in stream/buffered, where the current request can no longer rotate
+// but the next one must not pick the same dead credential.
+func (r *Relay) applyQuotaVerdict(route *Route, credential Credential, verdict QuotaVerdict) {
+	switch verdict.Kind {
+	case QuotaCredit:
+		if err := r.router.MarkCredentialExhausted(credential.ID); err != nil {
+			r.log.Warn("Cannot mark credential exhausted", map[string]any{
+				"credentialId": credential.ID, "error": err.Error(),
+			})
+		}
+		r.log.Warn("Upstream credit exhausted", map[string]any{
+			"credentialId": credential.ID, "provider": route.Provider.Name,
+		})
+	case QuotaWindow:
+		r.router.BlockWindow(credential.ID, verdict.Window, verdict.Until)
+		r.log.Warn("Upstream window exhausted", map[string]any{
+			"credentialId": credential.ID, "provider": route.Provider.Name,
+			"window": verdict.Window, "until": verdict.Until,
+		})
+	}
+}
+
+// applyQuotaError applies the verdict an adapter decoded out of a 2xx body,
+// when the error carries one.
+func (r *Relay) applyQuotaError(route *Route, credential Credential, err error) {
+	if verdict, ok := QuotaVerdictOf(err); ok {
+		r.applyQuotaVerdict(route, credential, verdict)
+	}
 }
 
 // cancelOnCloseBody ties a provider timeout to the response body's lifetime.
@@ -436,6 +455,11 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 				}
 				// Say why in the log: the in-band error reaches the one client
 				// already reading the stream, the log reaches the operator.
+				// An error event can carry a quota verdict (credit gone, window
+				// exhausted): record it before failing, so the next request does
+				// not pick the same credential. This request cannot rotate —
+				// the stream headers are already gone.
+				r.applyQuotaError(route, credential, result.err)
 				r.log.Warn("Upstream stream error", map[string]any{
 					"provider": route.Provider.Name,
 					"model":    route.Model.PublicName,
@@ -602,6 +626,9 @@ func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
 		Provider: route.Provider, Credential: credential, Model: route.Model, Request: req, Session: in.Session,
 	})
 	if err != nil {
+		// Same bookkeeping as the stream path: an error document inside a
+		// 2xx body can still mean the credential is exhausted.
+		r.applyQuotaError(route, credential, err)
 		failure := TruncatedStreamError(err.Error())
 		r.writeError(w, in.Inbound, failure)
 		r.record(in, route, credential, Record{
