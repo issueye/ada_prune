@@ -21,9 +21,21 @@ func (s *uiState) logsPage(c *gui.Context) {
 
 		rows := s.logs.Rows
 		if len(rows) == 0 {
+			// The filter bar stays even with no rows: a filter that matches
+			// nothing must not hide the controls that would clear it, and
+			// "no matches" is a different fact from "no requests yet".
 			surface(c, func() {
-				panelHeader(c, "请求日志", "最近的网关调用", nil)
+				s.logFilterBar(c, rows)
 				panelBody(c, func() {
+					if s.logFiltersActive() {
+						emptyPanel(c, iconLogs(), "没有匹配的请求",
+							"当前端点 / 状态筛选下没有记录，清除筛选后查看全部请求", func() {
+								if secondaryButton(c, "清除筛选").Clicked() {
+									s.clearLogFilters()
+								}
+							})
+						return
+					}
 					emptyPanel(c, iconLogs(), "还没有请求",
 						"把下游工具的 Base URL 指向本服务，第一笔调用就会出现在这里", nil)
 				})
@@ -48,45 +60,65 @@ func (s *uiState) logsPage(c *gui.Context) {
 	s.logDrawer(c)
 }
 
+// logFiltersActive reports whether either log filter narrows the list.
+func (s *uiState) logFiltersActive() bool {
+	return (s.logEndpoint != "" && s.logEndpoint != "全部") ||
+		(s.logStatus != "" && s.logStatus != "全部")
+}
+
+// clearLogFilters resets both filters and reloads from the newest page.
+func (s *uiState) clearLogFilters() {
+	s.logEndpoint = "全部"
+	s.logStatus = "全部"
+	s.logPage = 1
+	s.reload()
+}
+
+// logFilterBar is the log card's header: the title, the endpoint and status
+// filters, and the row count. It renders with or without rows, so an empty
+// result never strands the user without the controls that produced it.
+func (s *uiState) logFilterBar(c *gui.Context, rows []store.RequestRow) {
+	t := c.Theme()
+	gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(spS).
+		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
+		AlignItems(gui.Center).Children(func() {
+		gui.Text(c, "请求日志").FontSize(fsCard).Bold().SingleLine()
+		gui.Text(c, "端点").FontSize(fsLabel).TextColor(t.TextMuted)
+		// The last entry is the desktop's conversation test bench: it
+		// enters the relay in-process, but its rows are real upstream
+		// calls and stay filterable alongside client traffic.
+		endpoints := []string{"全部", "/v1/chat/completions", "/v1/responses",
+			"/v1/messages", "/ui/chat-test"}
+		selected := s.logEndpoint
+		endpointSel := selectField(c, "端点", &selected, endpoints)
+		endpointSel.Trigger.Width(176)
+		if endpointSel.Trigger.Changed() || selected != s.logEndpoint {
+			s.logEndpoint = selected
+			s.logPage = 1
+			s.reload()
+		}
+		gui.Text(c, "状态").FontSize(fsLabel).TextColor(t.TextMuted)
+		statuses := []string{"全部", "2xx", "4xx", "5xx"}
+		status := s.logStatus
+		statusSel := selectField(c, "状态", &status, statuses)
+		statusSel.Trigger.Width(92)
+		if statusSel.Trigger.Changed() || status != s.logStatus {
+			s.logStatus = status
+			s.logPage = 1
+			s.reload()
+		}
+		gui.Spacer(c)
+		countBadge(c, fmt.Sprintf("%s / %s", fmtInt(int64(len(rows))),
+			fmtInt(s.logs.Total)))
+	})
+}
+
 // logTableCard is the filtered call list: the filter bar in the surface's
 // header, the table, the pager, and the totals under its footer rule.
 func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact bool) {
 	t := c.Theme()
 	surface(c, func() {
-		// The header carries the filters themselves: a list surfaces its
-		// scope where a title would otherwise sit.
-		gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(spS).
-			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).
-			AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "请求日志").FontSize(fsCard).Bold().SingleLine()
-			gui.Text(c, "端点").FontSize(fsLabel).TextColor(t.TextMuted)
-			// The last entry is the desktop's conversation test bench: it
-			// enters the relay in-process, but its rows are real upstream
-			// calls and stay filterable alongside client traffic.
-			endpoints := []string{"全部", "/v1/chat/completions", "/v1/responses",
-				"/v1/messages", "/ui/chat-test"}
-			selected := s.logEndpoint
-			endpointSel := selectField(c, "端点", &selected, endpoints)
-			endpointSel.Trigger.Width(176)
-			if endpointSel.Trigger.Changed() || selected != s.logEndpoint {
-				s.logEndpoint = selected
-				s.logPage = 1
-				s.reload()
-			}
-			gui.Text(c, "状态").FontSize(fsLabel).TextColor(t.TextMuted)
-			statuses := []string{"全部", "2xx", "4xx", "5xx"}
-			status := s.logStatus
-			statusSel := selectField(c, "状态", &status, statuses)
-			statusSel.Trigger.Width(92)
-			if statusSel.Trigger.Changed() || status != s.logStatus {
-				s.logStatus = status
-				s.logPage = 1
-				s.reload()
-			}
-			gui.Spacer(c)
-			countBadge(c, fmt.Sprintf("%s / %s", fmtInt(int64(len(rows))),
-				fmtInt(s.logs.Total)))
-		})
+		s.logFilterBar(c, rows)
 
 		s.logTable.Selected = &s.logSel
 		s.logTable.Key = func(i int) any {

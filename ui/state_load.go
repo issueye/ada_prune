@@ -115,6 +115,12 @@ func (s *uiState) fetch(page string) (fetched, error) {
 		if err != nil {
 			return f, err
 		}
+		// The setup guide's third step is a client key, so the dashboard
+		// carries the pool to know whether onboarding is actually done.
+		keys, err := s.app.Admin.ListClientKeys(ctx)
+		if err != nil {
+			return f, err
+		}
 		// The availability line counts the window's failed calls; two cheap
 		// totals beat pulling the rows themselves.
 		weekStart := time.Now().AddDate(0, 0, -7).UnixMilli()
@@ -127,7 +133,7 @@ func (s *uiState) fetch(page string) (fetched, error) {
 			return f, err
 		}
 		f.lists = &lists{
-			providers: rows, models: models, logs: logs, usageDaily: daily, endpoints: endpoints,
+			providers: rows, models: models, clientKeys: keys, logs: logs, usageDaily: daily, endpoints: endpoints,
 			failed7d: bad4.Total + bad5.Total,
 		}
 
@@ -285,6 +291,11 @@ func (s *uiState) fetch(page string) (fetched, error) {
 }
 
 func (s *uiState) apply(page string, f fetched) {
+	if page == s.page {
+		// Data for the page on screen has arrived: its empty states may
+		// now speak for themselves.
+		s.pageLoaded = true
+	}
 	if f.overview != nil {
 		s.overview = *f.overview
 	}
@@ -331,6 +342,7 @@ func (s *uiState) apply(page string, f fetched) {
 		s.usageDaily = f.lists.usageDaily
 		s.failed7d = f.lists.failed7d
 		s.endpoints = f.lists.endpoints
+		s.clientKeys = f.lists.clientKeys
 	case "/logs":
 		// The fetch may have corrected an out-of-range page (rows deleted
 		// under the reader): adopt the page the rows actually came from.

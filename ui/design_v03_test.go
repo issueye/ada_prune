@@ -109,9 +109,9 @@ func TestKeysPageCreateDialogAndBanner(t *testing.T) {
 	}
 	tt.Frame()
 	if state.createdToken == "" {
-		t.Fatalf("a create should fill the one-time banner; error %q", state.keyFormError)
+		t.Fatalf("a create should fill the plaintext banner; error %q", state.keyFormError)
 	}
-	for _, text := range []string{"新密钥已创建 · 仅显示这一次", "下游接入", "OPENAI_BASE_URL=", "一次性的边界"} {
+	for _, text := range []string{"新密钥已创建", "下游接入", "OPENAI_BASE_URL=", "明文的边界"} {
 		if !tt.HasText(text) {
 			t.Fatalf("the keys page is missing %q; texts: %v", text, tt.Texts())
 		}

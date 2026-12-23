@@ -25,6 +25,13 @@ func (s *uiState) dashboardPage(c *gui.Context) {
 			s.onboardingLayout(c)
 			return
 		}
+		// Setup is not done at step one: until a routable model and a
+		// client key exist, the guide stays on top of the dashboard as a
+		// progress card (dismissible for the session) instead of vanishing
+		// the moment the first provider lands.
+		if !s.onboardingDone() && !s.onboardingDismissed {
+			s.onboardingGuideCard(c)
+		}
 
 		s.kpiBand(c)
 
@@ -520,6 +527,26 @@ func hostOf(baseURL string) string {
 
 // ---- first run ----
 
+// onboardingProgress reports the three setup steps from the data the
+// dashboard already carries: a provider, a routable model, a client key.
+func (s *uiState) onboardingProgress() (hasProvider bool, routable int64, hasKey bool) {
+	hasProvider = len(s.providers) > 0
+	for _, m := range s.models {
+		if m.Routable {
+			routable++
+		}
+	}
+	hasKey = len(s.clientKeys) > 0
+	return hasProvider, routable, hasKey
+}
+
+// onboardingDone reports whether all three setup steps are complete; only
+// then does the guide leave the dashboard for good.
+func (s *uiState) onboardingDone() bool {
+	hasProvider, routable, hasKey := s.onboardingProgress()
+	return hasProvider && routable > 0 && hasKey
+}
+
 // onboardingLayout is the first-run screen: the three-step guide on the left,
 // the startup self-check and the client's接入 block on the right. A narrow
 // window stacks them in the same order.
@@ -547,6 +574,11 @@ func (s *uiState) onboardingGuideCard(c *gui.Context) {
 	surface(c, func() {
 		panelHeader(c, "三步把网关接上", "", func() {
 			statusBadge(c, t.Warning, "等待接入")
+			if len(s.providers) > 0 {
+				if ghostButton(c, "稍后再说").Clicked() {
+					s.onboardingDismissed = true
+				}
+			}
 		})
 		panelBody(c, func() {
 			gui.Text(c, "网关已在 "+s.endpoint()+" 监听，数据目录已初始化。接上第一个上游后，"+
@@ -554,14 +586,7 @@ func (s *uiState) onboardingGuideCard(c *gui.Context) {
 				LineHeight(1.5)
 			gui.Divider(c)
 
-			hasProvider := len(s.providers) > 0
-			routable := int64(0)
-			for _, m := range s.models {
-				if m.Routable {
-					routable++
-				}
-			}
-			hasKey := len(s.clientKeys) > 0
+			hasProvider, routable, hasKey := s.onboardingProgress()
 
 			s.onboardingStep(c, 1, "接入一个上游", "从这里开始",
 				"选择类型（API / 反代），填入基础地址与上游密钥。凭据会以加密形式写入本地数据库。",
@@ -570,7 +595,7 @@ func (s *uiState) onboardingGuideCard(c *gui.Context) {
 				"从上游拉取目录，或手填对外 ID。可路由的模型才会出现在 /v1/models 里。",
 				routable > 0, func() { s.openDiscover() }, "从上游拉取", hasProvider)
 			s.onboardingStep(c, 3, "创建客户端密钥", "",
-				"生成 sk-prune-*，把下游工具的 Base URL 指向网关。明文只显示一次。",
+				"生成 sk-prune-*，把下游工具的 Base URL 指向网关。创建后会跳到密钥页显示明文提示条。",
 				hasKey, func() { s.openKeyForm() }, "创建密钥", routable > 0)
 
 			gui.Divider(c)

@@ -17,6 +17,12 @@ func (s *uiState) settingsPage(c *gui.Context) {
 	t := c.Theme()
 	s.pageScroll(c, func() {
 		s.errorLine(c)
+		// The save-time error (validation or the service refusing the
+		// patch) renders beside the fields it belongs to; writing it to
+		// state without showing it made 保存 look like a no-op.
+		if s.settingsError != "" {
+			noticeLine(c, t.Danger, "保存失败: "+s.settingsError)
+		}
 
 		gui.Row(c).FillWidth().AlignItems(gui.Stretch).Gap(spM).Children(func() {
 			// Left: the categories with their field counts, as a rail of its

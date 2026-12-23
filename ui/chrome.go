@@ -72,6 +72,15 @@ func (s *uiState) view(c *gui.Context) {
 			// 取消, Escape or a backdrop click: nothing destructive may run later.
 			s.confirmAction = nil
 		}
+
+		// A confirmed client-key copy reveals here, with this frame's
+		// context: the clipboard write needs a live one, and the menu click
+		// that asked for confirmation belonged to an earlier frame.
+		if s.pendingKeyCopyID != 0 {
+			id := s.pendingKeyCopyID
+			s.pendingKeyCopyID = 0
+			s.revealAndCopy(c, id)
+		}
 	})
 }
 
@@ -135,7 +144,14 @@ func (s *uiState) registerShortcuts(c *gui.Context) {
 }
 
 // pageBody switches on the current page; each page lives in its own file.
+// Until the page's first load lands it shows the loading panel instead, so
+// "not loaded yet" and "loaded and empty" never look alike — an empty-state
+// CTA must not invite creating what may already exist.
 func (s *uiState) pageBody(c *gui.Context) {
+	if !s.pageLoaded {
+		s.pageStatePanel(c)
+		return
+	}
 	switch s.page {
 	case "/logs":
 		s.logsPage(c)
@@ -162,6 +178,35 @@ func (s *uiState) pageBody(c *gui.Context) {
 	default:
 		s.dashboardPage(c)
 	}
+}
+
+// pageStatePanel is the body before the current page's first load lands:
+// a loading note while the fetch is in flight, or the failure with a retry
+// when it already came back with an error. Either way the page's own empty
+// states stay out of it.
+func (s *uiState) pageStatePanel(c *gui.Context) {
+	s.pageScroll(c, func() {
+		surface(c, func() {
+			panelBody(c, func() {
+				if s.pageErr != "" {
+					emptyPanel(c, iconWarning(), "加载失败",
+						s.pageErr+"。数据尚未载入，这不代表页面为空。", func() {
+							if primaryButton(c, "重试").Clicked() {
+								s.pageErr = ""
+								s.reload()
+							}
+						})
+					return
+				}
+				gui.Row(c).FillWidth().Padding(28, cardPadding).Gap(spS).
+					AlignItems(gui.Center).Justify(gui.Center).Children(func() {
+					components.Spinner(c, components.SpinnerRing).Label("加载中")
+					gui.Text(c, "正在加载…").FontSize(fsBody).
+						TextColor(c.Theme().TextMuted)
+				})
+			})
+		})
+	})
 }
 
 // fmtUptime renders seconds as a compact uptime.

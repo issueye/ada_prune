@@ -9,18 +9,18 @@ import (
 	components "github.com/oneo-me/onevra/source/components"
 )
 
-// keysPage manages downstream keys: the one-time plaintext banner, the pool
+// keysPage manages downstream keys: the created-key plaintext banner, the pool
 // table with its quota meters, the接入 block a client copies, and the
 // plaintext boundary restated beside it.
 func (s *uiState) keysPage(c *gui.Context) {
 	s.pageScroll(c, func() {
 		s.errorLine(c)
 
-		// The one-time plaintext: a full-width banner, because a thin line
-		// inside a form reads as dismissible noise rather than the one chance
-		// to copy the secret.
+		// The created key's plaintext: a full-width banner, because a thin line
+		// inside a form reads as dismissible noise rather than the secret
+		// the user just minted.
 		if s.createdToken != "" {
-			s.oneTimeBanner(c)
+			s.createdKeyBanner(c)
 		}
 
 		rows := s.clientKeys
@@ -174,15 +174,17 @@ func (s *uiState) keyTableCard(c *gui.Context, rows []store.ClientKey) {
 	})
 }
 
-// oneTimeBanner is the created key's only appearance in cleartext: title,
-// consequence, the token in a copyable chip, and the close that wipes it.
-func (s *uiState) oneTimeBanner(c *gui.Context) {
+// createdKeyBanner shows a freshly created or rotated key in cleartext: title,
+// consequence, the token in a copyable chip, and the close that wipes the
+// banner. The stored key stays retrievable from the row menu (behind a
+// confirmation), so the banner must not claim to be the only chance.
+func (s *uiState) createdKeyBanner(c *gui.Context) {
 	t := c.Theme()
 	gui.Column(c).FillWidth().Padding(spM, spL).Radius(cardRadius).Gap(spS).
 		Background(washTone(t.Success)).Border(1, t.Success.Alpha(0.35)).Children(func() {
 		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-			gui.Icon(c, iconWarning()).FontSize(fsBody).TextColor(t.Success).Label("一次性明文")
-			gui.Text(c, "新密钥已创建 · 仅显示这一次").FontSize(fsBody).Bold().
+			gui.Icon(c, iconWarning()).FontSize(fsBody).TextColor(t.Success).Label("新密钥明文")
+			gui.Text(c, "新密钥已创建").FontSize(fsBody).Bold().
 				TextColor(t.Success).SingleLine()
 			gui.Spacer(c)
 			chip := gui.Row(c).Height(26).Padding(0, 8).Radius(5).Gap(spS).
@@ -198,13 +200,13 @@ func (s *uiState) oneTimeBanner(c *gui.Context) {
 				s.flash("已复制到剪贴板", false)
 			}
 			// The banner answers only to its owner: closing it (or leaving the
-			// page) clears it from state. The plaintext itself stays retrievable
-			// through the row actions.
+			// page) clears it from state, so the plaintext does not sit on
+			// screen. It stays retrievable through the row actions.
 			if ghostButton(c, "关闭").FontSize(fsMicro).Clicked() {
 				s.createdToken = ""
 			}
 		})
-		gui.Text(c, "关闭后无法再次查看明文，只能轮换；离开本页也会自动清空。").
+		gui.Text(c, "关闭或离开本页后提示条自动清空；之后需要明文时，可在密钥行菜单中经确认后再次复制。").
 			FontSize(fsMicro).TextColor(textSecondary(t))
 	})
 }
@@ -235,21 +237,23 @@ func (s *uiState) keyDialInCard(c *gui.Context) {
 				gui.Text(c, "OPENAI_MODEL="+s.keyDefaultModel()).FontSize(fsMicro).
 					Font(monoFamily).SingleLine()
 			})
-			gui.Text(c, "API_KEY 显示前缀掩码；创建密钥后把明文粘贴到工具里，界面不留存。").
+			gui.Text(c, "API_KEY 只显示前缀掩码；把明文粘贴到工具里即可，界面默认不展示明文。").
 				FontSize(fsMicro).TextColor(t.TextMuted).LineHeight(1.45)
 		})
 	})
 }
 
-// keyBoundaryCard restates the plaintext rules the design pins on the page.
+// keyBoundaryCard restates the plaintext rules the design pins on the page:
+// encrypted at rest, masked by default, retrievable only behind a
+// confirmation, and never left sitting on screen.
 func (s *uiState) keyBoundaryCard(c *gui.Context) {
 	t := c.Theme()
 	surface(c, func() {
-		panelHeader(c, "一次性的边界", "", nil)
+		panelHeader(c, "明文的边界", "", nil)
 		panelBody(c, func() {
-			s.boundaryRow(c, iconCheck(), t.Success, "明文只出现一次：创建与轮换后立刻复制，界面不留存。")
-			s.boundaryRow(c, iconWarning(), t.Warning, "轮换即失效旧钥：先改下游配置，再轮换，避免中断。")
-			s.boundaryRow(c, iconClose(), t.Danger, "离开页面自动清空：关闭提示条或跳页后不再可取回。")
+			s.boundaryRow(c, iconCheck(), t.Success, "加密存储、默认掩码：明文只在创建/轮换提示条出现，之后复制需先确认。")
+			s.boundaryRow(c, iconWarning(), t.Warning, "轮换即失效旧钥：轮换后立刻把新明文填回下游配置。")
+			s.boundaryRow(c, iconClose(), t.Danger, "离开页面自动清空提示条：明文不会滞留在界面上。")
 		})
 	})
 }
@@ -264,8 +268,8 @@ func (s *uiState) boundaryRow(c *gui.Context, svg *gui.SVG, tone gui.Color, text
 }
 
 // keyEnvToken is what the env block shows for the key: the masked prefix
-// only. The plaintext's single appearance is the banner; the UI never
-// reprints a stored secret, even while that banner is up.
+// only. The env block never reprints a stored secret, even while the
+// created-key banner is up.
 func (s *uiState) keyEnvToken() string {
 	if s.keySel >= 0 && s.keySel < len(s.clientKeys) {
 		return s.clientKeys[s.keySel].KeyPrefix
@@ -292,7 +296,7 @@ func (s *uiState) keyDialog(c *gui.Context) {
 	t := c.Theme()
 	gui.Column(c).Width(420).Gap(spM).Children(func() {
 		dialogHeader(c, "新建客户端密钥",
-			"下游工具用 sk-prune-* 作为 Bearer token；明文只在创建后显示一次。")
+			"下游工具用 sk-prune-* 作为 Bearer token；创建后会显示明文提示条，之后也可在行菜单中经确认复制。")
 
 		fieldLabel(c, "名称", "给这台下游工具起个名字，便于在日志里区分")
 		textField(c, &s.keyFormName).FillWidth().Placeholder("例如 codex-local、ci-runner")

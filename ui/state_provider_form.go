@@ -126,6 +126,7 @@ func (s *uiState) openNewProvider() {
 	s.formEnabled = true
 	s.formCredentialID = 0
 	s.formCredentialMask = ""
+	s.formShowSecret, s.formShowProxy, s.formShowHeaders = false, false, false
 	s.formAccessMode = gateway.AccessAPI
 	s.formProtocol = protocolAnthropic
 	s.formKind = kindForProtocol(s.formProtocol)
@@ -156,6 +157,7 @@ func (s *uiState) openEditProvider(index int) {
 	s.formCredentialID = 0
 	s.formCredentialMask = ""
 	s.formHeaders = renderHeaders(p.ExtraHeaders)
+	s.formShowSecret, s.formShowProxy, s.formShowHeaders = false, false, false
 
 	// The form edits the credential that routing would use first.
 	go func() {
@@ -185,6 +187,8 @@ func (s *uiState) openEditProvider(index int) {
 func (s *uiState) closeProviderForm() {
 	s.formOpen = false
 	s.formError = ""
+	// A revealed secret must not stay revealed for the next open.
+	s.formShowSecret, s.formShowProxy, s.formShowHeaders = false, false, false
 }
 
 // saveProviderForm validates the form and writes the provider and its key.

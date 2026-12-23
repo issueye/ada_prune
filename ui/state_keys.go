@@ -62,8 +62,10 @@ func (s *uiState) openKeyForm() {
 }
 
 // createClientKey runs the create dialog: a name is required, the quota is an
-// optional token count. On success the dialog closes and the one-time banner
-// carries the plaintext, the only time the UI ever shows it.
+// optional token count. On success the dialog closes and the banner on the
+// keys page carries the plaintext; creating from another page (the
+// dashboard's setup guide) navigates there first, so the banner is never
+// minted where the user cannot see it.
 func (s *uiState) createClientKey() {
 	name := strings.TrimSpace(s.keyFormName)
 	if name == "" {
@@ -85,8 +87,13 @@ func (s *uiState) createClientKey() {
 			return
 		}
 		s.keyFormOpen = false
+		if s.page != "/keys" {
+			// Land on the keys page before setting the token: onPageChange
+			// wipes createdToken for every other page.
+			s.navigate("/keys")
+		}
 		s.createdToken = created.Token
-		s.flash("已创建，明文只显示这一次", false)
+		s.flash("已创建，请复制提示条中的明文", false)
 		s.reloadQuiet()
 	}
 	go func() {
@@ -113,7 +120,7 @@ func (s *uiState) rotateClientKey(index int) {
 	id := rows[index].ID
 	name := rows[index].Name
 	s.confirm("轮换密钥「"+name+"」？",
-		"旧明文立即失效，正在使用它的下游工具会断开；先改下游配置，再轮换，避免中断。新明文只显示一次。",
+		"旧明文立即失效，正在使用它的下游工具会断开，直到把新明文填回下游配置。新明文会出现在提示条中，之后也可在行菜单中经确认复制。",
 		"轮换密钥", func() {
 			go func() {
 				token, err := s.app.Admin.RotateClientKey(context.Background(), id)
@@ -149,15 +156,29 @@ func (s *uiState) deleteClientKey(index int) {
 		})
 }
 
-// copyClientKey decrypts the stored plaintext onto the clipboard. It runs on
-// the main thread on purpose: the reveal is one indexed read plus a decrypt,
-// and the clipboard write needs the render context.
+// copyClientKey asks before revealing a stored plaintext: the key is
+// encrypted at rest and retrievable by design, but copying it onto the
+// clipboard is a deliberate act, not a stray menu click. The confirmation
+// only records the key id; view performs the reveal with that frame's
+// context, because the clipboard write needs a live one.
 func (s *uiState) copyClientKey(c *gui.Context, index int) {
 	rows := s.clientKeys
 	if index < 0 || index >= len(rows) {
 		return
 	}
-	token, err := s.app.Admin.RevealClientKey(context.Background(), rows[index].ID)
+	id, name := rows[index].ID, rows[index].Name
+	s.confirm("复制密钥「"+name+"」的明文？",
+		"明文将写入剪贴板，粘贴到下游工具后建议清空剪贴板。确认周围无人窥屏再继续。",
+		"复制明文", func() {
+			s.pendingKeyCopyID = id
+		})
+}
+
+// revealAndCopy decrypts the confirmed key onto the clipboard. It runs on
+// the main thread on purpose: the reveal is one indexed read plus a decrypt,
+// and the clipboard write needs the render context.
+func (s *uiState) revealAndCopy(c *gui.Context, id int64) {
+	token, err := s.app.Admin.RevealClientKey(context.Background(), id)
 	if err != nil {
 		// Keys minted before encrypted storage have no plaintext to reveal;
 		// rotation is the way out, so say that instead of showing raw English.

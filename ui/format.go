@@ -2,7 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
+	"strings"
 )
 
 // fmtInt renders an integer with thousands separators.
@@ -95,4 +97,25 @@ func mask(secret string) string {
 	default:
 		return string(runes[:8]) + "…" + string(runes[len(runes)-4:])
 	}
+}
+
+// redactProxyURL renders a proxy URL for display with any password in its
+// userinfo replaced by ***: the detail panel may sit open on screen, and
+// the credential half of user:pass@host is a secret like any other. A value
+// that does not parse but still looks like it carries userinfo is hidden
+// whole rather than shown raw.
+func redactProxyURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		if strings.Contains(raw, "@") {
+			return "已配置（凭据已隐藏）"
+		}
+		return raw
+	}
+	if u.User != nil {
+		if _, hasPassword := u.User.Password(); hasPassword {
+			u.User = url.UserPassword(u.User.Username(), "***")
+		}
+	}
+	return u.String()
 }

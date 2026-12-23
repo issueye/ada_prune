@@ -239,7 +239,7 @@ func (s *uiState) providerDetailBody(c *gui.Context, p admin.ProviderView) {
 	sectionKicker(c, "连接")
 	s.infoRow(c, "类型 / 协议", accessModeLabel(p.AccessMode)+" · "+s.providerProtocolLabel(p))
 	s.infoRowAction(c, "基础地址", p.BaseURL, "复制")
-	proxy := p.ProxyURL
+	proxy := redactProxyURL(p.ProxyURL)
 	if proxy == "" {
 		proxy = "直连"
 	}

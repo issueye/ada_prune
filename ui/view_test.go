@@ -124,7 +124,8 @@ func TestClientKeyCopyToClipboard(t *testing.T) {
 }
 
 // TestClientKeyRowCopyRevealsStoredPlaintext pins the row dropdown's copy: the
-// stored plaintext decrypts onto the clipboard without rotating the key.
+// stored plaintext decrypts onto the clipboard without rotating the key,
+// but only after the reveal confirmation.
 func TestClientKeyRowCopyRevealsStoredPlaintext(t *testing.T) {
 	state, tt := newTester(t)
 
@@ -144,6 +145,15 @@ func TestClientKeyRowCopyRevealsStoredPlaintext(t *testing.T) {
 	tt.Frame()
 	if err := tt.Click("复制"); err != nil {
 		t.Fatalf("click copy: %v", err)
+	}
+	tt.Frame()
+	// Revealing the stored plaintext is confirmed first: nothing reaches
+	// the clipboard until the user agrees.
+	if got := tt.Clipboard(); got != "" {
+		t.Fatalf("clipboard = %q before confirmation, want untouched", got)
+	}
+	if err := tt.Click("复制明文"); err != nil {
+		t.Fatalf("confirm copy: %v", err)
 	}
 	tt.Frame()
 	if got := tt.Clipboard(); got != created.Token {
@@ -180,6 +190,10 @@ func TestClientKeyRowCopyLegacyKeyExplainsRotation(t *testing.T) {
 	tt.Frame()
 	if err := tt.Click("复制"); err != nil {
 		t.Fatalf("click copy: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("复制明文"); err != nil {
+		t.Fatalf("confirm copy: %v", err)
 	}
 	tt.Frame()
 	if state.lastToast.Title != "该密钥创建于旧版本，无法取回明文；轮换一次即可获得可复制的新密钥" ||

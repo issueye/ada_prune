@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	gui "github.com/egoist/mygo/ui"
@@ -58,8 +59,10 @@ func (s *uiState) providerDialog(c *gui.Context) {
 		fieldWith(c, "BaseURL", "上游服务根地址", func() {
 			textField(c, &s.formBaseURL).FillWidth().Placeholder("https://api.commandcode.ai")
 		})
-		fieldWith(c, "网络代理", "http / https / socks5，留空直连", func() {
-			textField(c, &s.formProxy).FillWidth().Placeholder("http://127.0.0.1:7890")
+		// The proxy URL can carry user:pass@ credentials, so it renders
+		// masked like the key below until explicitly revealed.
+		fieldWith(c, "网络代理", "http / https / socks5，留空直连；含凭据时默认掩码显示", func() {
+			secretField(c, &s.formProxy, &s.formShowProxy, "http://127.0.0.1:7890")
 		})
 
 		hint := "加密存储、出参恒为掩码；留空表示不修改"
@@ -71,12 +74,38 @@ func (s *uiState) providerDialog(c *gui.Context) {
 			hint = "新建供应商必须填写；加密存储、出参恒为掩码"
 		}
 		fieldWith(c, "上游密钥", hint, func() {
-			textField(c, &s.formSecret).FillWidth().Placeholder(placeholder)
+			secretField(c, &s.formSecret, &s.formShowSecret, placeholder)
 		})
 
-		fieldWith(c, "自定义 Header", "每行一个 “Key: Value”，随每次上游请求发送", func() {
+		// Headers can carry Authorization values and a multiline field
+		// cannot mask its text, so the block stays hidden behind an
+		// explicit reveal instead of rendering in cleartext by default.
+		fieldWith(c, "自定义 Header", "每行一个 “Key: Value”，随每次上游请求发送；可能含凭据，默认隐藏", func() {
+			if !s.formShowHeaders {
+				lines := 0
+				for _, line := range strings.Split(s.formHeaders, "\n") {
+					if strings.TrimSpace(line) != "" {
+						lines++
+					}
+				}
+				gui.Row(c).FillWidth().Padding(spS, spM).Radius(6).Gap(spS).
+					Background(t.SurfaceHover).Border(1, t.Border).
+					AlignItems(gui.Center).Children(func() {
+					gui.Text(c, headerSummary(lines)).FontSize(fsLabel).
+						TextColor(t.TextMuted).Grow(1)
+					if secondaryButton(c, "显示并编辑").FontSize(fsLabel).Clicked() {
+						s.formShowHeaders = true
+					}
+				})
+				return
+			}
 			textAreaField(c, &s.formHeaders).FillWidth().Height(72).
 				Placeholder("x-custom: 1\nx-org: my-team")
+			gui.Row(c).FillWidth().Justify(gui.End).Children(func() {
+				if ghostButton(c, "隐藏").Clicked() {
+					s.formShowHeaders = false
+				}
+			})
 		})
 
 		enabled := s.formEnabled
@@ -192,4 +221,12 @@ func (s *uiState) reverseProxySelect(c *gui.Context) {
 			}
 		}
 	}
+}
+
+// headerSummary describes the hidden header block without showing it.
+func headerSummary(lines int) string {
+	if lines == 0 {
+		return "尚未填写 Header（内容默认隐藏）"
+	}
+	return fmt.Sprintf("已填写 %d 行 Header，内容已隐藏", lines)
 }

@@ -23,6 +23,17 @@ type uiState struct {
 
 	page    string
 	loading bool
+	// pageLoaded reports whether the current page's data has arrived at
+	// least once since the user navigated to it. Until it has, the body
+	// shows a loading (or load-error) panel instead of the page itself, so
+	// an unloaded page never reads as an empty one. A failed poll after a
+	// successful load keeps it true: stale data plus the error line beats
+	// blanking the page.
+	pageLoaded bool
+	// onboardingDismissed hides the dashboard's setup-progress card for the
+	// rest of the session; it returns on the next launch until all three
+	// steps are done.
+	onboardingDismissed bool
 	// toastSeq numbers the toasts flash queues; toastQueue holds the ones the
 	// view has not handed to the window's toast stack yet, and lastToast keeps
 	// the newest for the view tests.
@@ -77,6 +88,10 @@ type uiState struct {
 
 	// Forms.
 	createdToken string
+	// pendingKeyCopyID is the client key whose plaintext copy the user just
+	// confirmed; view performs the reveal with that frame's context (the
+	// clipboard write needs a live one) and clears it.
+	pendingKeyCopyID int64
 	// The client-key create dialog: name and optional quota (token count).
 	keyFormOpen  bool
 	keyFormName  string
@@ -145,6 +160,11 @@ type uiState struct {
 	formError          string
 	formCredentialID   int64
 	formCredentialMask string
+	// The secret-bearing fields render masked until the user explicitly
+	// reveals them; every open of the form resets all three.
+	formShowSecret  bool
+	formShowProxy   bool
+	formShowHeaders bool
 
 	// Model form: add one model by hand, or edit an existing one. The dialog
 	// previews the public id — {provider}/{upstream} — the client sends in the
@@ -427,8 +447,12 @@ func (s *uiState) onPageChange() {
 	s.logPage = 1
 	s.logSel = -1
 	s.providerSel = -1
+	// The new page has no data yet: the body shows its loading panel until
+	// the fetch lands, and the previous page's error does not follow.
+	s.pageLoaded = false
+	s.pageErr = ""
 	if s.page != "/keys" {
-		// The one-time plaintext never outlives its page: leaving /keys wipes
+		// The created-key banner never outlives its page: leaving /keys wipes
 		// it, so a secret cannot sit unnoticed in a panel the user forgot.
 		s.createdToken = ""
 	}
