@@ -40,6 +40,11 @@ type Event struct {
 	TotalUsage      *Usage          `json:"totalUsage"`
 	Error           *EventError     `json:"error"`
 	Message         string          `json:"message"`
+	// Some error events carry the payload at the top level instead of
+	// nesting it under "error"; decodeError merges both shapes.
+	Code       string     `json:"code"`
+	StatusCode *int       `json:"statusCode"`
+	RateLimit  *RateLimit `json:"rateLimit"`
 }
 
 // EventError is the payload of an "error" event.
@@ -256,17 +261,34 @@ func toIRUsage(u *Usage) *ir.Usage {
 func decodeError(ev *Event) (status int, code, message string, verdict gateway.QuotaVerdict) {
 	message = "unknown upstream error"
 	reported := 0
-	if ev != nil && ev.Error != nil {
-		if ev.Error.Message != "" {
-			message = ev.Error.Message
+	// Merge the nested "error" payload with the top-level shape
+	// ({"type":"error","message":...,"code":...,"rateLimit":...}): either
+	// may carry the fields the quota classification needs, and dropping
+	// the top-level ones degrades a window verdict to a transient limit.
+	merged := &EventError{}
+	if ev != nil {
+		if ev.Error != nil {
+			*merged = *ev.Error
 		}
-		code = ev.Error.Code
-		if ev.Error.StatusCode != nil {
-			reported = *ev.Error.StatusCode
+		if merged.Message == "" {
+			merged.Message = ev.Message
+		}
+		if merged.Code == "" {
+			merged.Code = ev.Code
+		}
+		if merged.StatusCode == nil {
+			merged.StatusCode = ev.StatusCode
+		}
+		if merged.RateLimit == nil {
+			merged.RateLimit = ev.RateLimit
 		}
 	}
-	if ev != nil && ev.Message != "" && (ev.Error == nil || ev.Error.Message == "") {
-		message = ev.Message
+	if merged.Message != "" {
+		message = merged.Message
+	}
+	code = merged.Code
+	if merged.StatusCode != nil {
+		reported = *merged.StatusCode
 	}
 	if m := embeddedStatus.FindStringSubmatch(message); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil {
@@ -276,17 +298,15 @@ func decodeError(ev *Event) (status int, code, message string, verdict gateway.Q
 	if reported == 0 {
 		reported = 502
 	}
-	// Classify on the event's own payload, not an empty body: a window
-	// verdict needs the rateLimit block (or a USAGE_EXCEEDED code/message),
-	// and an in-band 429 must block the credential exactly like a non-2xx
-	// refusal does. Re-marshalling keeps one classification path.
+	// Classify on the merged payload, not an empty body: a window verdict
+	// needs the rateLimit block (or a USAGE_EXCEEDED code/message), and an
+	// in-band 429 must block the credential exactly like a non-2xx refusal
+	// does. Re-marshalling keeps one classification path.
 	body := message
-	if ev != nil && ev.Error != nil {
-		if raw, err := json.Marshal(struct {
-			Error *EventError `json:"error"`
-		}{Error: ev.Error}); err == nil {
-			body = string(raw)
-		}
+	if raw, err := json.Marshal(struct {
+		Error *EventError `json:"error"`
+	}{Error: merged}); err == nil {
+		body = string(raw)
 	}
 	return reported, code, message, classify(reported, body)
 }

@@ -192,3 +192,23 @@ func TestChatFailureKeepsStatusAndMessage(t *testing.T) {
 		t.Fatalf("statusForType(upstream_error) = %d, want 502", got)
 	}
 }
+
+// TestChatSSESignalsFirstThinkingChunkOnly pins the TTFT signal: the first
+// thinking chunk sends one empty delta, later thinking chunks send nothing
+// (they would queue empty UI updates), and text still streams after them.
+func TestChatSSESignalsFirstThinkingChunkOnly(t *testing.T) {
+	var deltas []string
+	stream := &chatSSE{onDelta: func(text string) { deltas = append(deltas, text) }}
+	for _, frame := range []string{
+		`data: {"choices":[{"delta":{"reasoning_content":"想"},"finish_reason":null}]}`,
+		`data: {"choices":[{"delta":{"reasoning_content":"一想"},"finish_reason":null}]}`,
+		`data: {"choices":[{"delta":{"reasoning":"再想"},"finish_reason":null}]}`,
+		`data: {"choices":[{"delta":{"content":"答案"},"finish_reason":"stop"}]}`,
+	} {
+		stream.push([]byte(frame + "\n\n"))
+	}
+	stream.finishStream()
+	if len(deltas) != 2 || deltas[0] != "" || deltas[1] != "答案" {
+		t.Fatalf("deltas = %q, want one empty TTFT signal then the text", deltas)
+	}
+}

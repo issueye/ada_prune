@@ -177,6 +177,11 @@ func TestDecodeStreamErrorVerdicts(t *testing.T) {
 		{"usage exceeded code", `{"type":"error","error":{"message":"done","code":"USAGE_EXCEEDED","statusCode":429}}`, gateway.QuotaWindow},
 		{"transient", `{"type":"error","error":{"message":"slow down","statusCode":429}}`, gateway.QuotaRateLimit},
 		{"credit", `{"type":"error","error":{"message":"no credit","statusCode":402}}`, gateway.QuotaCredit},
+		// Top-level shape: the payload sits beside "type", not under "error".
+		{"top-level window", `{"type":"error","message":"window exhausted","statusCode":429,"rateLimit":{"window":"fiveHour","reset":4102444800000}}`, gateway.QuotaWindow},
+		{"top-level usage code", `{"type":"error","message":"done","code":"USAGE_EXCEEDED","statusCode":429}`, gateway.QuotaWindow},
+		{"top-level message only", `{"type":"error","message":"<429> USAGE_EXCEEDED for this window"}`, gateway.QuotaWindow},
+		{"nested shell top message", `{"type":"error","error":{"statusCode":429},"message":"USAGE_EXCEEDED"}`, gateway.QuotaWindow},
 	}
 	for _, tc := range cases {
 		_, err := decodeAll(t, tc.body)

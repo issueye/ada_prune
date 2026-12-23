@@ -667,6 +667,8 @@ func TestExportNeverContainsSecrets(t *testing.T) {
 		},
 		"adapterConfig": map[string]any{
 			"cliMode":         "agent",
+			"cliSessionMode":  "batch",
+			"sessionId":       "session-secret-121",
 			"apiBase":         "https://apiuser:api-pass-777@example.invalid?access_token=api-query-888",
 			"privateKey":      "private-secret-999",
 			"credentials":     map[string]any{"value": "nested-secret-000"},
@@ -684,10 +686,15 @@ func TestExportNeverContainsSecrets(t *testing.T) {
 	if strings.Contains(raw, secret) {
 		t.Fatal("the export contains a plaintext credential secret")
 	}
-	for _, leaked := range []string{"url-pass-111", "urluser", "query-secret-222", "proxy-token-333", "proxy-query-444", "header-secret-456", "xkey-secret-555", "custom-secret-666", "api-pass-777", "apiuser", "api-query-888", "private-secret-999", "nested-secret-000", "salt-secret-789"} {
+	for _, leaked := range []string{"url-pass-111", "urluser", "query-secret-222", "proxy-token-333", "proxy-query-444", "header-secret-456", "xkey-secret-555", "custom-secret-666", "api-pass-777", "apiuser", "api-query-888", "private-secret-999", "nested-secret-000", "salt-secret-789", "session-secret-121"} {
 		if strings.Contains(raw, leaked) {
 			t.Fatalf("the export contains %q in plaintext", leaked)
 		}
+	}
+	// A harmless mode switch whose name merely contains "session" must
+	// survive the export unmasked.
+	if !strings.Contains(raw, `"cliSessionMode":"batch"`) && !strings.Contains(raw, `"cliSessionMode": "batch"`) {
+		t.Fatal("the export masked the harmless cliSessionMode value")
 	}
 	if !strings.Contains(raw, "region=eu") {
 		t.Fatal("the export should keep non-sensitive query parameters")

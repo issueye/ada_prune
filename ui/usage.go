@@ -264,6 +264,10 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 	// the cache column there instead of clipping the fee total.
 	winW, _ := c.Size()
 	compact := winW > 0 && winW < 1100
+	// At the 720 minimum width the content column is only ~616px (folded
+	// rail + page gutters), so compact alone still clips the fee column:
+	// shrink every fixed column again below 820.
+	narrow := winW > 0 && winW < 820
 
 	// Label columns lead; the metric columns after them are the same for
 	// every grouping.
@@ -278,6 +282,9 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 		if compact {
 			dateWidth, modelWidth = 88, 140
 		}
+		if narrow {
+			dateWidth, modelWidth = 80, 112
+		}
 		labels = []labelColumn{
 			{"日期", dateWidth, func(r store.UsageRow) string { return r.Day }},
 			{"模型", modelWidth, func(r store.UsageRow) string { return r.Model }},
@@ -287,6 +294,9 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 		labelWidth := float32(240)
 		if compact {
 			labelWidth = 180
+		}
+		if narrow {
+			labelWidth = 150
 		}
 		labels = []labelColumn{
 			{label, labelWidth, func(r store.UsageRow) string { return usageLabel(group, r) }},
@@ -299,24 +309,28 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 		value func(store.UsageRow) string
 		total func(store.UsageSummary) string
 	}
+	reqWidth, metricWidth := float32(72), float32(88)
+	if narrow {
+		reqWidth, metricWidth = 56, 72
+	}
 	metrics := []metricColumn{
-		{"请求", 72,
+		{"请求", reqWidth,
 			func(r store.UsageRow) string { return fmtInt(r.Requests) },
 			func(s store.UsageSummary) string { return fmtInt(s.Requests) }},
-		{"输入", 88,
+		{"输入", metricWidth,
 			func(r store.UsageRow) string { return fmtTokens(r.InputTokens) },
 			func(s store.UsageSummary) string { return fmtTokens(s.InputTokens) }},
-		{"输出", 88,
+		{"输出", metricWidth,
 			func(r store.UsageRow) string { return fmtTokens(r.OutputTokens) },
 			func(s store.UsageSummary) string { return fmtTokens(s.OutputTokens) }},
 	}
 	if !compact {
-		metrics = append(metrics, metricColumn{"缓存", 88,
+		metrics = append(metrics, metricColumn{"缓存", metricWidth,
 			func(r store.UsageRow) string { return fmtTokens(r.CachedTokens) },
 			func(s store.UsageSummary) string { return fmtTokens(s.CachedTokens) }})
 	}
 	metrics = append(metrics,
-		metricColumn{"合计", 88,
+		metricColumn{"合计", metricWidth,
 			func(r store.UsageRow) string { return fmtTokens(r.InputTokens + r.OutputTokens) },
 			func(s store.UsageSummary) string { return fmtTokens(s.InputTokens + s.OutputTokens) }},
 		metricColumn{"费用", 0,

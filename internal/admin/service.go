@@ -328,8 +328,12 @@ func redactProxyURL(raw string) string {
 // convention. The match is deliberately broad: an export that masks one
 // harmless value costs less than one that leaks a credential.
 func sensitiveKey(key string) bool {
-	lower := strings.ToLower(key)
-	for _, marker := range []string{"authorization", "cookie", "secret", "token", "password", "passwd", "salt", "key", "private", "session", "credential", "bearer", "signature", "auth"} {
+	// Normalise separators so session_id / session-id / sessionId all hit
+	// the precise session markers below. A bare "session" substring would
+	// also mask harmless mode switches such as cliSessionMode, so session
+	// only counts when it names an identifier or credential.
+	lower := strings.NewReplacer("-", "", "_", "", ".", "").Replace(strings.ToLower(key))
+	for _, marker := range []string{"authorization", "cookie", "secret", "token", "password", "passwd", "salt", "key", "private", "sessionid", "sessiontoken", "sessionkey", "sessionsecret", "credential", "bearer", "signature", "auth"} {
 		if strings.Contains(lower, marker) {
 			return true
 		}

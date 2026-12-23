@@ -210,6 +210,10 @@ type chatSSE struct {
 	errType      string
 	errMessage   string
 	onDelta      func(string)
+	// signaledFirst records that the first-output signal (an empty delta
+	// for a thinking/tool chunk, or the first text) already went out, so
+	// later thinking chunks do not queue empty UI updates.
+	signaledFirst bool
 }
 
 // push appends encoded bytes and consumes every complete event. CRLF streams
@@ -295,13 +299,18 @@ func (s *chatSSE) event(block string) {
 	for _, choice := range event.Choices {
 		// A thinking or tool delta is first output too: signal it with an
 		// empty delta so the UI stamps TTFT then, matching the relay's
-		// request-log definition. The thinking text itself is not shown.
-		if (choice.Delta.ReasoningContent != "" || choice.Delta.Reasoning != "" ||
-			len(choice.Delta.ToolCalls) > 0) && s.onDelta != nil {
+		// request-log definition. The thinking text itself is not shown,
+		// and only the first such chunk signals — the rest would queue
+		// empty UI updates that change nothing.
+		if !s.signaledFirst && (choice.Delta.ReasoningContent != "" ||
+			choice.Delta.Reasoning != "" || len(choice.Delta.ToolCalls) > 0) &&
+			s.onDelta != nil {
+			s.signaledFirst = true
 			s.onDelta("")
 		}
 		if text := chatContent(choice.Delta.Content); text != "" {
 			s.text.WriteString(text)
+			s.signaledFirst = true
 			if s.onDelta != nil {
 				s.onDelta(text)
 			}

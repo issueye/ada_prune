@@ -196,3 +196,39 @@ func TestUsageDayModelBreakdown(t *testing.T) {
 		t.Fatalf("oldest seeded row should be yesterday's: %+v", state.usage.Rows[seeded[2]])
 	}
 }
+
+// TestUsageDayModelFitsMinimumWidth pins the 720px minimum window: the
+// dayModel table's fee column (rows and totals strip) must stay inside the
+// window instead of being clipped by the fixed columns.
+func TestUsageDayModelFitsMinimumWidth(t *testing.T) {
+	state, tt := newTester(t)
+	seedDemoData(t, state)
+	tt.SetSize(720, 640)
+	state.page = "/usage"
+	state.usageGroup = "dayModel"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	tt.Frame()
+
+	fees := 0
+	for _, text := range tt.Texts() {
+		if len(text) == 0 || text[0] != '$' {
+			continue
+		}
+		fees++
+		rect, ok := tt.Find(text)
+		if !ok {
+			continue
+		}
+		if rect.X+rect.W > 720 {
+			t.Fatalf("fee %q ends at %.0fpx, past the 720 minimum width", text, rect.X+rect.W)
+		}
+	}
+	if fees == 0 {
+		t.Fatalf("no fee values rendered at 720; texts: %v", tt.Texts())
+	}
+	if rect, ok := tt.Find("费用"); ok && rect.X+rect.W > 720 {
+		t.Fatalf("the 费用 header ends at %.0fpx, past the 720 minimum width", rect.X+rect.W)
+	}
+}
