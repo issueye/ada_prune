@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/learningdog1/ada_prune/internal/secretbox"
 )
@@ -457,6 +458,71 @@ func TestRequestLogsAndUsage(t *testing.T) {
 	}
 	if len(chart.Points) != 24 {
 		t.Fatalf("points = %d, want 24", len(chart.Points))
+	}
+}
+
+// TestUsageByDayModel pins the daily per-model breakdown: one row per
+// (day, model), newest day first, same-day requests folded together across
+// providers and client keys.
+func TestUsageByDayModel(t *testing.T) {
+	s := newTestStore(t)
+	today := time.Now()
+	yesterday := today.AddDate(0, 0, -1)
+	seed := []struct {
+		ts       time.Time
+		provider int64
+		model    string
+		key      int64
+		in, out  int64
+	}{
+		{today, 1, "model-a", 1, 100, 40},
+		{today, 2, "model-a", 2, 50, 10}, // same day+model, other provider/key
+		{today, 1, "model-b", 1, 200, 80},
+		{yesterday, 1, "model-a", 1, 70, 30},
+	}
+	for _, r := range seed {
+		if err := s.RecordUsage(r.ts.UnixMilli(), r.provider, r.model, r.key, r.in, r.out, 0, 0.01); err != nil {
+			t.Fatalf("RecordUsage: %v", err)
+		}
+	}
+
+	page, err := s.UsageAggregate(UsageQuery{GroupBy: GroupByDayModel})
+	if err != nil {
+		t.Fatalf("UsageAggregate dayModel: %v", err)
+	}
+	if len(page.Rows) != 3 {
+		t.Fatalf("rows = %+v, want 3 (day, model) pairs", page.Rows)
+	}
+	todayLabel := today.Format("2006-01-02")
+	yesterdayLabel := yesterday.Format("2006-01-02")
+	want := []struct {
+		day, model    string
+		requests      int64
+		input, output int64
+	}{
+		{todayLabel, "model-a", 2, 150, 50},
+		{todayLabel, "model-b", 1, 200, 80},
+		{yesterdayLabel, "model-a", 1, 70, 30},
+	}
+	for i, w := range want {
+		got := page.Rows[i]
+		if got.Day != w.day || got.Model != w.model || got.Requests != w.requests ||
+			got.InputTokens != w.input || got.OutputTokens != w.output {
+			t.Fatalf("row %d = %+v, want day=%s model=%s requests=%d in=%d out=%d",
+				i, got, w.day, w.model, w.requests, w.input, w.output)
+		}
+	}
+	if page.Summary.Requests != 4 {
+		t.Fatalf("summary requests = %d, want 4", page.Summary.Requests)
+	}
+
+	// The window filter applies to the breakdown too.
+	page, err = s.UsageAggregate(UsageQuery{From: todayLabel, GroupBy: GroupByDayModel})
+	if err != nil {
+		t.Fatalf("UsageAggregate windowed: %v", err)
+	}
+	if len(page.Rows) != 2 {
+		t.Fatalf("windowed rows = %+v, want only today's 2", page.Rows)
 	}
 }
 

@@ -41,7 +41,7 @@
 监控
   ├── 总览          /                 流量、错误、成本、供应商健康度
   ├── 请求日志      /logs             实时尾巴 + 多维过滤
-  ├── 用量统计      /usage            按天/模型/供应商/客户端密钥
+  ├── 用量统计      /usage            按天/每日模型/模型/供应商/客户端密钥
   └── 账号用量      /accounts         按凭据的额度窗口（仅 CC 等有 Quota 的适配器）
 网关
   ├── 供应商        /providers        列表 + 详情抽屉（含适配器动态配置与状态面板）
@@ -106,7 +106,7 @@
 
 ### 3.3 用量统计 `/usage`
 
-- 分组切换：按天 / 按模型 / 按供应商 / 按客户端密钥；
+- 分组切换：按天 / 每日模型（每日 × 每模型一行，日期+模型双列，日期倒序）/ 按模型 / 按供应商 / 按客户端密钥；
 - 时间范围：近 7 天 / 近 30 天（默认）/ 全部；范围同时约束汇总、趋势与明细；
 - **Token 汇总六块**：请求（附平均每请求 token）、输入、输出、缓存（附占输入比例）、
   合计（输入 + 输出）、费用；
@@ -496,7 +496,7 @@ MyGo 原生界面同栈、无需 webview、纯 Go（依赖仍无 CGO），可以
 | 徽标 | `components.Badge` | `pill`/`tag`/`outlineTag`/`statusBadge`/`countBadge` 统一用 Badge 的语义色，字号与内边距交给库 |
 | 菜单 | `components.MenuButton` + `components.Menu` | 行操作和聊天温度/最大 token 预设；菜单项 API 与原 `gui.Menu` 一致，删除项仍走确认 |
 | 弹窗 | `components.Dialog` / `components.AlertDialog` | 六个写操作弹窗 + 确认框；自带玻璃面板、焦点陷阱、Esc/遮罩关闭与 180ms 入场/退场 |
-| 页签 | `components.Tabs`（`TabsHighlight`） | 用量统计的按天/按模型/按供应商/按密钥 |
+| 页签 | `components.Tabs`（`TabsHighlight`） | 用量统计的按天/每日模型/按模型/按供应商/按密钥 |
 | 侧栏行 | `components.SidebarItemWithSlots` | 展开态导航行（选中态 + leading 图标 + trailing 计数）；折叠轨保留自绘图标行 |
 | 加载态 | `components.Spinner`（`SpinnerRing`） | 页头刷新中、聊天等待上游、模型发现 |
 | 图标 | `icons/lucide` | `icons.go` 的 24 个图标改为 Lucide 访问器；主题图标按明暗返回 Moon/Sun |

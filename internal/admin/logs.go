@@ -45,12 +45,12 @@ type UsageQuery struct {
 func (s *Service) Usage(ctx context.Context, q UsageQuery) (store.UsagePage, error) {
 	group := q.GroupBy
 	switch group {
-	case store.GroupByDay, store.GroupByModel, store.GroupByProvider, store.GroupByClientKey:
+	case store.GroupByDay, store.GroupByDayModel, store.GroupByModel, store.GroupByProvider, store.GroupByClientKey:
 	case "":
 		group = store.GroupByDay
 	default:
 		return store.UsagePage{}, FieldError(400, "groupBy",
-			"groupBy must be day, model, provider or clientKey")
+			"groupBy must be day, dayModel, model, provider or clientKey")
 	}
 	return s.d.Store.UsageAggregate(store.UsageQuery{From: q.From, To: q.To, GroupBy: group})
 }

@@ -37,6 +37,9 @@ type UsageGroup string
 const (
 	// GroupByDay aggregates per calendar day.
 	GroupByDay UsageGroup = "day"
+	// GroupByDayModel aggregates per calendar day and model: one row per
+	// (day, model) pair, newest day first.
+	GroupByDayModel UsageGroup = "dayModel"
 	// GroupByModel aggregates per public model name.
 	GroupByModel UsageGroup = "model"
 	// GroupByProvider aggregates per provider.
@@ -69,6 +72,10 @@ func (s *Store) UsageAggregate(q UsageQuery) (UsagePage, error) {
 	if q.To != "" {
 		where += " AND day <= ?"
 		args = append(args, q.To)
+	}
+
+	if q.GroupBy == GroupByDayModel {
+		return s.usageByDayModel(where, args, q)
 	}
 
 	var groupExpr, labelExpr string
@@ -111,6 +118,39 @@ func (s *Store) UsageAggregate(q UsageQuery) (UsagePage, error) {
 			r.ClientKeyID = toInt64(label)
 		default:
 			r.Day, _ = label.(string)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return UsagePage{}, translateErr(err)
+	}
+
+	summary, err := s.UsageSummary(q.From, q.To)
+	if err != nil {
+		return UsagePage{}, err
+	}
+	return UsagePage{Rows: out, Summary: summary}, nil
+}
+
+// usageByDayModel is the daily per-model breakdown: the same daily buckets
+// the trend chart reads, split by model so a day's consumption can be
+// attributed. Rows are newest day first, model name ascending within a day.
+func (s *Store) usageByDayModel(where string, args []any, q UsageQuery) (UsagePage, error) {
+	rows, err := s.db.Query(`SELECT day, model,
+			SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cached_tokens), SUM(cost)
+		FROM usage_daily WHERE `+where+`
+		GROUP BY day, model ORDER BY day DESC, model ASC`, args...)
+	if err != nil {
+		return UsagePage{}, translateErr(err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []UsageRow{}
+	for rows.Next() {
+		var r UsageRow
+		if err := rows.Scan(&r.Day, &r.Model, &r.Requests, &r.InputTokens,
+			&r.OutputTokens, &r.CachedTokens, &r.Cost); err != nil {
+			return UsagePage{}, fmt.Errorf("store: scan usage: %w", err)
 		}
 		out = append(out, r)
 	}

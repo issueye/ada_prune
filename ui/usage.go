@@ -20,7 +20,7 @@ var usageGroupOptions = []struct {
 	Label string
 	Value string
 }{
-	{"按天", "day"}, {"按模型", "model"}, {"按供应商", "provider"}, {"按密钥", "clientKey"},
+	{"按天", "day"}, {"每日模型", "dayModel"}, {"按模型", "model"}, {"按供应商", "provider"}, {"按密钥", "clientKey"},
 }
 
 // usagePage aggregates consumption. It leads with the token instrument band,
@@ -246,51 +246,83 @@ func (s *uiState) tokenChart(c *gui.Context) {
 }
 
 // usageTableCard is the detail table: the group's title, the rows in tabular
-// numerals, and the window's totals in the surface's footer strip.
+// numerals, and the window's totals in the surface's footer strip. The
+// dayModel grouping carries two label columns (date, then model) so each
+// day's consumption is attributable per model.
 func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 	t := c.Theme()
 	title := map[string]string{
-		"day": "按天", "model": "按模型", "provider": "按供应商", "clientKey": "按密钥",
+		"day": "按天", "dayModel": "每日模型", "model": "按模型",
+		"provider": "按供应商", "clientKey": "按密钥",
 	}[s.usageGroup]
 	label := map[string]string{
 		"day": "日期", "model": "模型", "provider": "供应商", "clientKey": "密钥",
 	}[s.usageGroup]
+
+	// Label columns lead; the metric columns after them are the same for
+	// every grouping.
+	type labelColumn struct {
+		title string
+		width float32
+		value func(store.UsageRow) string
+	}
+	var labels []labelColumn
+	if s.usageGroup == "dayModel" {
+		labels = []labelColumn{
+			{"日期", 104, func(r store.UsageRow) string { return r.Day }},
+			{"模型", 196, func(r store.UsageRow) string { return r.Model }},
+		}
+	} else {
+		group := s.usageGroup
+		labels = []labelColumn{
+			{label, 240, func(r store.UsageRow) string { return usageLabel(group, r) }},
+		}
+	}
+	columns := make([]gui.TableColumn, 0, len(labels)+6)
+	labelWidth := float32(0)
+	for _, l := range labels {
+		columns = append(columns, gui.TableColumn{Title: l.title, Width: l.width})
+		labelWidth += l.width
+	}
+	columns = append(columns,
+		gui.TableColumn{Title: "请求", Width: 72, Align: gui.End},
+		gui.TableColumn{Title: "输入", Width: 88, Align: gui.End},
+		gui.TableColumn{Title: "输出", Width: 88, Align: gui.End},
+		gui.TableColumn{Title: "缓存", Width: 88, Align: gui.End},
+		gui.TableColumn{Title: "合计", Width: 88, Align: gui.End},
+		gui.TableColumn{Title: "费用", Align: gui.End},
+	)
+
 	summary := s.usage.Summary
 	surface(c, func() {
 		panelHeader(c, title, "", func() {
 			countBadge(c, fmt.Sprintf("%d 行", len(rows)))
 		})
-		gui.Table(c, &s.usageTable, []gui.TableColumn{
-			{Title: label, Width: 240},
-			{Title: "请求", Width: 72, Align: gui.End},
-			{Title: "输入", Width: 88, Align: gui.End},
-			{Title: "输出", Width: 88, Align: gui.End},
-			{Title: "缓存", Width: 88, Align: gui.End},
-			{Title: "合计", Width: 88, Align: gui.End},
-			{Title: "费用", Align: gui.End},
-		}, len(rows), func(row, col int) {
+		gui.Table(c, &s.usageTable, columns, len(rows), func(row, col int) {
 			if row < 0 || row >= len(rows) {
 				return
 			}
 			entry := rows[row]
-			switch col {
+			if col < len(labels) {
+				gui.Text(c, labels[col].value(entry)).FontSize(fsBody).SingleLine()
+				return
+			}
+			switch col - len(labels) {
 			case 0:
-				gui.Text(c, usageLabel(s.usageGroup, entry)).FontSize(fsBody).SingleLine()
-			case 1:
 				gui.Text(c, fmtInt(entry.Requests)).FontSize(fsBody).Font(monoFamily)
-			case 2:
+			case 1:
 				gui.Text(c, fmtTokens(entry.InputTokens)).FontSize(fsBody).Font(monoFamily).
 					TextColor(t.TextMuted)
-			case 3:
+			case 2:
 				gui.Text(c, fmtTokens(entry.OutputTokens)).FontSize(fsBody).Font(monoFamily).
 					TextColor(t.TextMuted)
-			case 4:
+			case 3:
 				gui.Text(c, fmtTokens(entry.CachedTokens)).FontSize(fsBody).Font(monoFamily).
 					TextColor(t.TextMuted)
-			case 5:
+			case 4:
 				gui.Text(c, fmtTokens(entry.InputTokens+entry.OutputTokens)).FontSize(fsBody).
 					Font(monoFamily)
-			case 6:
+			case 5:
 				gui.Text(c, "$"+fmtMoney(entry.Cost)).FontSize(fsBody).Font(monoFamily).
 					TextColor(t.TextMuted)
 			}
@@ -305,7 +337,7 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 		gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(0).
 			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
 			AlignItems(gui.Center).Children(func() {
-			gui.Text(c, "合计").FontSize(fsLabel).Bold().Width(240)
+			gui.Text(c, "合计").FontSize(fsLabel).Bold().Width(labelWidth)
 			num(fmtInt(summary.Requests), 72)
 			num(fmtTokens(summary.InputTokens), 88)
 			num(fmtTokens(summary.OutputTokens), 88)

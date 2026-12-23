@@ -176,7 +176,7 @@
    cost / finish_reason / error_type / client_disconnected`。
 - usage 来源：上游返回 → 平台估算（`estimated=true`）。
 - 日聚合：`day × provider × model × client_key` 维度的请求数、token、费用。
-- 控制面提供：概览卡片、24 小时柱状、按天/模型/供应商/密钥排行、明细检索（分页 + 多维过滤）、
+- 控制面提供：概览卡片、24 小时柱状、按天/每日模型/模型/供应商/密钥排行、明细检索（分页 + 多维过滤）、
   日志 SSE 实时流（桌面 UI 用它做「实时尾巴」）。
 - 流式请求在流结束后记账（含客户端提前断开：按已收到的 usage 或估算记）。
 

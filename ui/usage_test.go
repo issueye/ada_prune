@@ -128,3 +128,71 @@ func TestUsageRangeWindow(t *testing.T) {
 		t.Fatalf("the old day should show under 全部; texts: %v", tt.Texts())
 	}
 }
+
+// TestUsageDayModelBreakdown pins the 每日模型 grouping: one row per
+// (day, model) with both label columns, so a day's consumption is
+// attributable per model instead of only in aggregate.
+func TestUsageDayModelBreakdown(t *testing.T) {
+	state, tt := newTester(t)
+	seedDemoData(t, state)
+
+	// A second model today and the same model yesterday: three rows total
+	// for these two models across the two days (plus the seeded demo rows).
+	today := time.Now()
+	yesterday := today.AddDate(0, 0, -1)
+	for _, seed := range []struct {
+		ts    time.Time
+		model string
+	}{
+		{today, "daily-model-a"},
+		{today, "daily-model-b"},
+		{yesterday, "daily-model-a"},
+	} {
+		if err := state.app.Store.RecordUsage(seed.ts.UnixMilli(), 0, seed.model, 0, 111, 22, 0, 0.001); err != nil {
+			t.Fatalf("seed %s: %v", seed.model, err)
+		}
+	}
+
+	state.page = "/usage"
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("每日模型"); err != nil {
+		t.Fatalf("group by dayModel: %v", err)
+	}
+	tt.Frame()
+	if err := state.refresh(); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	tt.Frame()
+
+	if state.usageGroup != "dayModel" {
+		t.Fatalf("group = %q, want dayModel", state.usageGroup)
+	}
+	for _, want := range []string{
+		"每日模型", "日期", "模型",
+		"daily-model-a", "daily-model-b",
+		today.Format("2006-01-02"), yesterday.Format("2006-01-02"),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("dayModel table is missing %q; texts: %v", want, tt.Texts())
+		}
+	}
+	// Rows carry both dimensions and stay newest-day first.
+	var seeded []int
+	for i, row := range state.usage.Rows {
+		if row.Day == "" || row.Model == "" {
+			t.Fatalf("row %d lacks a dimension: %+v", i, row)
+		}
+		if row.Model == "daily-model-a" || row.Model == "daily-model-b" {
+			seeded = append(seeded, i)
+		}
+	}
+	if len(seeded) != 3 {
+		t.Fatalf("seeded dayModel rows = %d, want 3; rows: %+v", len(seeded), state.usage.Rows)
+	}
+	if state.usage.Rows[seeded[2]].Day != yesterday.Format("2006-01-02") {
+		t.Fatalf("oldest seeded row should be yesterday's: %+v", state.usage.Rows[seeded[2]])
+	}
+}
