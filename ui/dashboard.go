@@ -406,10 +406,11 @@ func (s *uiState) recentCard(c *gui.Context) {
 		}
 		gui.Table(c, &s.recentTable, []gui.TableColumn{
 			{Title: "时间", Width: 72},
-			{Title: "模型"},
+			{Title: "模型", Width: 260},
 			{Title: "状态", Width: 64},
 			{Title: "TTFT", Width: 58, Align: gui.End},
 			{Title: "耗时", Width: 58, Align: gui.End},
+			{Title: "tok/s", Width: 58, Align: gui.End},
 			{Title: "费用", Width: 62, Align: gui.End},
 		}, len(rows), func(row, col int) {
 			if row < 0 || row >= len(rows) {
@@ -441,6 +442,9 @@ func (s *uiState) recentCard(c *gui.Context) {
 				gui.Text(c, fmtDuration(entry.DurationMs)).FontSize(fsBody).
 					Font(monoFamily).TextColor(secondary)
 			case 5:
+				gui.Text(c, fmtTokensPerSecond(entry.TokensPerSecond)).FontSize(fsBody).
+					Font(monoFamily).TextColor(secondary)
+			case 6:
 				gui.Text(c, "$"+fmtMoney(entry.Cost)).FontSize(fsBody).
 					Font(monoFamily).TextColor(secondary)
 			}

@@ -121,6 +121,7 @@ func (s *Store) ListRequests(f LogsFilter) (LogsPage, error) {
 			&r.FinishReason, &r.ErrorType, &r.ClientDisconnected); err != nil {
 			return LogsPage{}, fmt.Errorf("store: scan request: %w", err)
 		}
+		r.derive()
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -146,6 +147,7 @@ func (s *Store) GetRequest(id int64) (*RequestRow, error) {
 		&r.FinishReason, &r.ErrorType, &r.ClientDisconnected); err != nil {
 		return nil, translateErr(err)
 	}
+	r.derive()
 	return &r, nil
 }
 

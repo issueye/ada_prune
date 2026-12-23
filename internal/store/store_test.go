@@ -464,6 +464,47 @@ func TestRequestLogsAndUsage(t *testing.T) {
 // TestUsageByDayModel pins the daily per-model breakdown: one row per
 // (day, model), newest day first, same-day requests folded together across
 // providers and client keys.
+// TestComputeTokensPerSecond pins the generation-speed definition: streams
+// measure post-first-token output, everything else output over duration,
+// and unmeasured requests stay 0.
+func TestComputeTokensPerSecond(t *testing.T) {
+	cases := []struct {
+		name                   string
+		output, duration, ttft int64
+		stream                 bool
+		want                   float64
+	}{
+		{"stream excludes ttft", 300, 4210, 380, true, 299.0 / 3.83},
+		{"non-stream whole duration", 300, 4000, 0, false, 75},
+		{"stream without ttft", 300, 4000, 0, true, 75},
+		{"single token stream", 1, 4000, 380, true, 0.25},
+		{"no output", 0, 4000, 380, true, 0},
+		{"no duration", 300, 0, 0, false, 0},
+	}
+	for _, tc := range cases {
+		got := ComputeTokensPerSecond(tc.output, tc.duration, tc.ttft, tc.stream)
+		if got < tc.want-0.001 || got > tc.want+0.001 {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// ListRequests derives the field on read.
+	s := newTestStore(t)
+	if err := s.InsertRequest(RequestRecord{
+		TS: 1, Endpoint: "/v1/chat/completions", Model: "m", StatusCode: 200,
+		Stream: true, DurationMs: 4210, TTFTMs: 380, OutputTokens: 300,
+	}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
+	page, err := s.ListRequests(LogsFilter{Limit: 1})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("ListRequests: %v rows=%d", err, len(page.Rows))
+	}
+	if got := page.Rows[0].TokensPerSecond; got < 78.06 || got > 78.08 {
+		t.Fatalf("derived tokensPerSecond = %v, want ~78.07", got)
+	}
+}
+
 func TestUsageByDayModel(t *testing.T) {
 	s := newTestStore(t)
 	today := time.Now()

@@ -192,28 +192,52 @@ type RequestRecord struct {
 
 // RequestRow is one request log row as the API returns it.
 type RequestRow struct {
-	ID                 int64   `json:"id"`
-	TS                 int64   `json:"ts"`
-	Endpoint           string  `json:"endpoint"`
-	InboundProtocol    string  `json:"inboundProtocol"`
-	ProviderID         *int64  `json:"providerId"`
-	ProviderKind       string  `json:"providerKind"`
-	ProviderName       *string `json:"providerName,omitempty"`
-	Model              string  `json:"model"`
-	ClientKeyID        *int64  `json:"clientKeyId"`
-	ClientKeyName      *string `json:"clientKeyName,omitempty"`
-	CredentialID       *int64  `json:"credentialId"`
-	StatusCode         int64   `json:"statusCode"`
-	Stream             bool    `json:"stream"`
-	DurationMs         int64   `json:"durationMs"`
-	TTFTMs             int64   `json:"ttftMs"`
-	InputTokens        int64   `json:"inputTokens"`
-	OutputTokens       int64   `json:"outputTokens"`
-	CachedTokens       int64   `json:"cachedTokens"`
+	ID              int64   `json:"id"`
+	TS              int64   `json:"ts"`
+	Endpoint        string  `json:"endpoint"`
+	InboundProtocol string  `json:"inboundProtocol"`
+	ProviderID      *int64  `json:"providerId"`
+	ProviderKind    string  `json:"providerKind"`
+	ProviderName    *string `json:"providerName,omitempty"`
+	Model           string  `json:"model"`
+	ClientKeyID     *int64  `json:"clientKeyId"`
+	ClientKeyName   *string `json:"clientKeyName,omitempty"`
+	CredentialID    *int64  `json:"credentialId"`
+	StatusCode      int64   `json:"statusCode"`
+	Stream          bool    `json:"stream"`
+	DurationMs      int64   `json:"durationMs"`
+	TTFTMs          int64   `json:"ttftMs"`
+	InputTokens     int64   `json:"inputTokens"`
+	OutputTokens    int64   `json:"outputTokens"`
+	CachedTokens    int64   `json:"cachedTokens"`
+	// TokensPerSecond is derived on read, never stored: see
+	// ComputeTokensPerSecond for the definition.
+	TokensPerSecond    float64 `json:"tokensPerSecond"`
 	Cost               float64 `json:"cost"`
 	FinishReason       string  `json:"finishReason"`
 	ErrorType          string  `json:"errorType"`
 	ClientDisconnected bool    `json:"clientDisconnected"`
+}
+
+// ComputeTokensPerSecond is one request's generation speed in output
+// tokens per second. For a stream with a known time-to-first-token it
+// measures the tokens after the first over the time after it arrived, so
+// prompt processing does not dilute the rate; otherwise it is output over
+// the whole duration. No output or no measured duration yields 0, which
+// the UI renders as "-".
+func ComputeTokensPerSecond(outputTokens, durationMs, ttftMs int64, stream bool) float64 {
+	if outputTokens <= 0 || durationMs <= 0 {
+		return 0
+	}
+	if stream && ttftMs > 0 && durationMs > ttftMs && outputTokens > 1 {
+		return float64(outputTokens-1) / (float64(durationMs-ttftMs) / 1000)
+	}
+	return float64(outputTokens) / (float64(durationMs) / 1000)
+}
+
+// derive fills the fields computed from the stored ones.
+func (r *RequestRow) derive() {
+	r.TokensPerSecond = ComputeTokensPerSecond(r.OutputTokens, r.DurationMs, r.TTFTMs, r.Stream)
 }
 
 // UsageRow is one aggregated usage bucket.

@@ -52,6 +52,19 @@ func fmtDuration(ms int64) string {
 	}
 }
 
+// fmtTokensPerSecond renders a generation speed; zero means unmeasured
+// (no output or no duration), shown as a dash rather than a fake rate.
+func fmtTokensPerSecond(v float64) string {
+	switch {
+	case v <= 0:
+		return "-"
+	case v < 10:
+		return fmt.Sprintf("%.1f", v)
+	default:
+		return fmt.Sprintf("%.0f", v)
+	}
+}
+
 // fmtTokens renders a token count compactly.
 func fmtTokens(v int64) string {
 	value, unit := fmtTokensParts(v)

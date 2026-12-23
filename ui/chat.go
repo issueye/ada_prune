@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/learningdog1/ada_prune/internal/admin"
+	"github.com/learningdog1/ada_prune/internal/store"
 	components "github.com/oneo-me/onevra/source/components"
 	chatui "github.com/oneo-me/onevra/source/components/chat"
 )
@@ -729,6 +730,10 @@ func (s *uiState) chatUsageLine(c *gui.Context, m chatMessage) {
 	}
 	if m.Duration > 0 {
 		parts = append(parts, "耗时 "+fmtDuration(m.Duration.Milliseconds()))
+	}
+	if speed := store.ComputeTokensPerSecond(int64(m.CompletionTokens),
+		m.Duration.Milliseconds(), m.TTFT.Milliseconds(), true); speed > 0 {
+		parts = append(parts, fmtTokensPerSecond(speed)+" tok/s")
 	}
 	if m.FinishReason != "" {
 		parts = append(parts, "finish "+m.FinishReason)

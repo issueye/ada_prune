@@ -129,16 +129,17 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact 
 		}
 		cols := []gui.TableColumn{
 			{Title: "时间", Width: 74},
-			{Title: "模型"},
+			{Title: "模型", Width: 300},
 			{Title: "状态", Width: 66},
 			{Title: "TTFT", Width: 62, Align: gui.End},
 			{Title: "耗时", Width: 62, Align: gui.End},
+			{Title: "tok/s", Width: 62, Align: gui.End},
 			{Title: "费用", Width: 68, Align: gui.End},
 		}
 		if compact {
 			cols = []gui.TableColumn{
 				{Title: "时间", Width: 70},
-				{Title: "模型"},
+				{Title: "模型", Width: 300},
 				{Title: "状态", Width: 64},
 				{Title: "费用", Width: 62, Align: gui.End},
 			}
@@ -166,7 +167,7 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact 
 			// field it shows.
 			data := col
 			if compact {
-				data = []int{0, 1, 2, 9}[col]
+				data = []int{0, 1, 2, 6}[col]
 			}
 			switch data {
 			case 0:
@@ -192,7 +193,10 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact 
 			case 4:
 				gui.Text(c, fmtDuration(entry.DurationMs)).FontSize(fsBody).
 					Font(monoFamily).TextColor(secondary)
-			case 9:
+			case 5:
+				gui.Text(c, fmtTokensPerSecond(entry.TokensPerSecond)).FontSize(fsBody).
+					Font(monoFamily).TextColor(secondary)
+			case 6:
 				gui.Text(c, "$"+fmtMoney(entry.Cost)).FontSize(fsBody).
 					Font(monoFamily).TextColor(secondary)
 			}
@@ -348,6 +352,7 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 	})
 	gui.Row(c).FillWidth().Gap(spM).Children(func() {
 		s.usageCol(c, "合计", fmtTokens(r.InputTokens+r.OutputTokens))
+		s.usageCol(c, "生成速度", fmtTokensPerSecond(r.TokensPerSecond)+" tok/s")
 		s.usageCol(c, "费用", "$"+fmtMoney(r.Cost))
 	})
 

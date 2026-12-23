@@ -370,9 +370,14 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
   "clientKeyId": 1, "clientKeyName": "codex-local", "credentialId": 2,
   "statusCode": 200, "stream": true, "durationMs": 4210, "ttftMs": 380,
   "inputTokens": 1200, "outputTokens": 300, "cachedTokens": 800,
-  "cost": 0.0009, "estimated": false,
+  "tokensPerSecond": 78.07, "cost": 0.0009, "estimated": false,
   "finishReason": "stop", "errorType": null, "clientDisconnected": false }
 ```
+
+`tokensPerSecond` 是该请求的生成速度（派生字段，不落库）：流式且有首字时间时
+`(outputTokens - 1) / ((durationMs - ttftMs) / 1000)`，即首字之后其余输出的
+产出速率；非流式或无首字时间时 `outputTokens / (durationMs / 1000)`。
+无输出或耗时为 0 时为 `0`。
 
 ### 2.10 设置
 
