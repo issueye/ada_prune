@@ -129,7 +129,7 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact 
 		}
 		cols := []gui.TableColumn{
 			{Title: "时间", Width: 74},
-			{Title: "模型", Width: 300},
+			{Title: "模型"},
 			{Title: "状态", Width: 66},
 			{Title: "TTFT", Width: 62, Align: gui.End},
 			{Title: "耗时", Width: 62, Align: gui.End},
@@ -139,7 +139,7 @@ func (s *uiState) logTableCard(c *gui.Context, rows []store.RequestRow, compact 
 		if compact {
 			cols = []gui.TableColumn{
 				{Title: "时间", Width: 70},
-				{Title: "模型", Width: 300},
+				{Title: "模型"},
 				{Title: "状态", Width: 64},
 				{Title: "费用", Width: 62, Align: gui.End},
 			}

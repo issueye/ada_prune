@@ -406,7 +406,7 @@ func (s *uiState) recentCard(c *gui.Context) {
 		}
 		gui.Table(c, &s.recentTable, []gui.TableColumn{
 			{Title: "时间", Width: 72},
-			{Title: "模型", Width: 260},
+			{Title: "模型"},
 			{Title: "状态", Width: 64},
 			{Title: "TTFT", Width: 58, Align: gui.End},
 			{Title: "耗时", Width: 58, Align: gui.End},

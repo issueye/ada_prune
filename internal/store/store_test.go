@@ -461,9 +461,6 @@ func TestRequestLogsAndUsage(t *testing.T) {
 	}
 }
 
-// TestUsageByDayModel pins the daily per-model breakdown: one row per
-// (day, model), newest day first, same-day requests folded together across
-// providers and client keys.
 // TestComputeTokensPerSecond pins the generation-speed definition: streams
 // measure post-first-token output, everything else output over duration,
 // and unmeasured requests stay 0.
@@ -505,6 +502,9 @@ func TestComputeTokensPerSecond(t *testing.T) {
 	}
 }
 
+// TestUsageByDayModel pins the daily per-model breakdown: one row per
+// (day, model), newest day first, same-day requests folded together across
+// providers and client keys.
 func TestUsageByDayModel(t *testing.T) {
 	s := newTestStore(t)
 	today := time.Now()

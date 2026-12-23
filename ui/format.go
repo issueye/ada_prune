@@ -60,8 +60,12 @@ func fmtTokensPerSecond(v float64) string {
 		return "-"
 	case v < 10:
 		return fmt.Sprintf("%.1f", v)
-	default:
+	case v < 1000:
 		return fmt.Sprintf("%.0f", v)
+	default:
+		// A batched flush can make the measured window milliseconds
+		// wide; keep the column readable instead of printing five digits.
+		return fmt.Sprintf("%.1fK", v/1000)
 	}
 }
 

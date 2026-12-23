@@ -211,6 +211,17 @@ func (a *App) ListenScanning(host string, port int) (net.Listener, int, error) {
 	return nil, 0, fmt.Errorf("app: ports %d..%d are all in use: %w", port, port+19, lastErr)
 }
 
+// CheckServe reports whether Serve would accept ln, without serving.
+// Callers that open a window first (the desktop shell) check synchronously
+// after binding, so a refusal is a startup error they can show and exit on
+// instead of a dead gateway behind a live window.
+func (a *App) CheckServe(ln net.Listener) error {
+	if a.adminToken == "" && !isLoopbackAddr(ln.Addr()) {
+		return fmt.Errorf("app: refusing to serve on non-loopback address %s without PRUNE_ADMIN_TOKEN: set PRUNE_ADMIN_TOKEN or bind a loopback host", ln.Addr())
+	}
+	return nil
+}
+
 // Serve runs the HTTP server on ln until it is shut down.
 //
 // The admin API is unauthenticated without a token, which is only safe on a
@@ -219,8 +230,8 @@ func (a *App) ListenScanning(host string, port int) (net.Listener, int, error) {
 // not a guardrail, and the data plane's client keys do not protect the
 // control plane beside them.
 func (a *App) Serve(ln net.Listener) error {
-	if a.adminToken == "" && !isLoopbackAddr(ln.Addr()) {
-		return fmt.Errorf("app: refusing to serve on non-loopback address %s without PRUNE_ADMIN_TOKEN: set PRUNE_ADMIN_TOKEN or bind a loopback host", ln.Addr())
+	if err := a.CheckServe(ln); err != nil {
+		return err
 	}
 	a.httpServer = &http.Server{
 		Handler:           a.Server.Handler(),

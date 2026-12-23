@@ -26,7 +26,7 @@ type upstream struct {
 	// errorEventSecrets makes the given secret answer 200 with an in-band
 	// NDJSON error event carrying a 402, the way the real upstream reports
 	// exhaustion mid-stream.
-	errorEventSecrets map[string]bool
+	errorEventSecrets map[string]string
 	// truncate makes streams end after the text deltas, without a finish:
 	// the upstream died mid-answer.
 	truncate bool
@@ -49,7 +49,7 @@ func (u *upstream) truncating() bool {
 
 func newUpstream(t *testing.T) *upstream {
 	t.Helper()
-	u := &upstream{rejectSecrets: map[string]bool{}, errorEventSecrets: map[string]bool{}}
+	u := &upstream{rejectSecrets: map[string]bool{}, errorEventSecrets: map[string]string{}}
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/alpha/generate") {
 			secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -58,9 +58,9 @@ func newUpstream(t *testing.T) *upstream {
 			reject := u.rejectSecrets[secret]
 			errorEvent := u.errorEventSecrets[secret]
 			u.mu.Unlock()
-			if errorEvent {
+			if errorEvent != "" {
 				w.Header().Set("Content-Type", "application/x-ndjson")
-				_, _ = io.WriteString(w, `{"type":"error","error":{"message":"no credit","code":"quota_exceeded","statusCode":402}}`+"\n")
+				_, _ = io.WriteString(w, errorEvent+"\n")
 				return
 			}
 			if reject {
@@ -110,9 +110,23 @@ func (u *upstream) reject(secret string) {
 // rejectInStream makes the secret fail with an in-band error event instead
 // of an HTTP refusal.
 func (u *upstream) rejectInStream(secret string) {
+	u.rejectEvent(secret, `{"type":"error","error":{"message":"no credit","code":"quota_exceeded","statusCode":402}}`)
+}
+
+// rejectWindowInStream fails with an in-band 429 carrying a rate window.
+func (u *upstream) rejectWindowInStream(secret string) {
+	u.rejectEvent(secret, `{"type":"error","error":{"message":"window exhausted","code":"rate_limited","statusCode":429,"rateLimit":{"window":"fiveHour","reset":4102444800000}}}`)
+}
+
+// rejectRateLimitInStream fails with an in-band transient 429 (no window).
+func (u *upstream) rejectRateLimitInStream(secret string) {
+	u.rejectEvent(secret, `{"type":"error","error":{"message":"slow down","code":"rate_limited","statusCode":429}}`)
+}
+
+func (u *upstream) rejectEvent(secret, payload string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.errorEventSecrets[secret] = true
+	u.errorEventSecrets[secret] = payload
 }
 
 func (u *upstream) callSecrets() []string {
@@ -586,6 +600,63 @@ func TestInBandCreditErrorMarksCredentialExhausted(t *testing.T) {
 			secrets := up.callSecrets()
 			if secrets[len(secrets)-1] != second {
 				t.Fatalf("second request used %v, want the backup credential last", secrets)
+			}
+		})
+	}
+}
+
+// TestInBandWindowBlocksAndRateLimitDoesNot pins the other two verdicts on
+// the in-band path: a 429 carrying a rate window blocks the credential in
+// memory so the next request rotates, while a transient 429 marks nothing
+// and the same credential is retried.
+func TestInBandWindowBlocksAndRateLimitDoesNot(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reject func(*upstream, string)
+		rotate bool
+	}{
+		{"window blocks", (*upstream).rejectWindowInStream, true},
+		{"rate limit does not", (*upstream).rejectRateLimitInStream, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := newUpstream(t)
+			s := newSocket(t, up.URL)
+			const main = "user_0123456789abcdef0123456789abcdef"
+			const second = "user_fedcba9876543210fedcba9876543210"
+			if status, body := adminCall(t, s.server, http.MethodPost, "/admin/api/credentials", map[string]any{
+				"providerId": 1, "name": "backup", "secret": second,
+			}); status != http.StatusCreated {
+				t.Fatalf("create backup credential: %d %v", status, body)
+			}
+			tc.reject(up, main)
+			reqBody := map[string]any{
+				"model":    s.model,
+				"stream":   true,
+				"messages": []map[string]any{{"role": "user", "content": "hi"}},
+			}
+			if resp, body := postJSON(t, s, "/v1/chat/completions", reqBody); resp.StatusCode != http.StatusOK ||
+				!strings.Contains(string(body), "error") {
+				t.Fatalf("first request status = %d body = %s", resp.StatusCode, body)
+			}
+			// Neither verdict persists as exhausted: window is memory-only,
+			// rate limit marks nothing.
+			status, credentials := adminCall(t, s.server, http.MethodGet, "/admin/api/credentials?providerId=1", nil)
+			if status != http.StatusOK {
+				t.Fatalf("list credentials: %d", status)
+			}
+			for _, raw := range credentials["rows"].([]any) {
+				if raw.(map[string]any)["status"] == "exhausted" {
+					t.Fatal("a 429 verdict must not persist as exhausted")
+				}
+			}
+			postJSON(t, s, "/v1/chat/completions", reqBody)
+			secrets := up.callSecrets()
+			last := secrets[len(secrets)-1]
+			if tc.rotate && last != second {
+				t.Fatalf("window verdict: second request used %v, want backup last", secrets)
+			}
+			if !tc.rotate && last != main {
+				t.Fatalf("rate limit verdict: second request used %v, want main retried", secrets)
 			}
 		})
 	}

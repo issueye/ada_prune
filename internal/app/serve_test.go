@@ -77,3 +77,31 @@ func TestServeAllowsLoopbackAndTokenedNonLoopback(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckServeMatchesServeRefusal pins the synchronous pre-check the
+// desktop shell runs before opening a window.
+func TestCheckServeMatchesServeRefusal(t *testing.T) {
+	a, err := app.New(app.Options{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	t.Cleanup(a.Close)
+
+	ln, err := a.Listen("0.0.0.0", 0)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	if err := a.CheckServe(ln); err == nil {
+		t.Fatal("CheckServe on 0.0.0.0 without a token should refuse")
+	}
+
+	loop, err := a.Listen("127.0.0.1", 0)
+	if err != nil {
+		t.Fatalf("listen loopback: %v", err)
+	}
+	defer func() { _ = loop.Close() }()
+	if err := a.CheckServe(loop); err != nil {
+		t.Fatalf("CheckServe on loopback: %v", err)
+	}
+}

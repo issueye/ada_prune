@@ -732,7 +732,7 @@ func (s *uiState) chatUsageLine(c *gui.Context, m chatMessage) {
 		parts = append(parts, "耗时 "+fmtDuration(m.Duration.Milliseconds()))
 	}
 	if speed := store.ComputeTokensPerSecond(int64(m.CompletionTokens),
-		m.Duration.Milliseconds(), m.TTFT.Milliseconds(), true); speed > 0 {
+		m.Duration.Milliseconds(), m.TTFT.Milliseconds(), m.Stream); speed > 0 {
 		parts = append(parts, fmtTokensPerSecond(speed)+" tok/s")
 	}
 	if m.FinishReason != "" {

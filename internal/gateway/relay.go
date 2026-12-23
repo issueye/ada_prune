@@ -471,8 +471,11 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 			}
 
 			chunk := result.chunk
+			// TTFT is time to first output token of any kind, thinking
+			// included: output usage counts reasoning tokens, so excluding
+			// the thinking phase would inflate tokensPerSecond.
 			switch chunk.Kind {
-			case ir.ChunkText, ir.ChunkToolCall:
+			case ir.ChunkText, ir.ChunkThinking, ir.ChunkToolCall:
 				if ttft == 0 {
 					ttft = r.now().Sub(started).Milliseconds()
 				}

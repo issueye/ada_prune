@@ -259,7 +259,7 @@ func exportProvider(p store.Provider) ExportProvider {
 		ID:            p.ID,
 		Name:          p.Name,
 		Kind:          p.Kind,
-		BaseURL:       p.BaseURL,
+		BaseURL:       redactURL(p.BaseURL),
 		Enabled:       p.Enabled,
 		Weight:        p.Weight,
 		TimeoutMs:     p.TimeoutMs,
@@ -272,22 +272,56 @@ func exportProvider(p store.Provider) ExportProvider {
 	}
 }
 
-// redactProxyURL replaces a proxy URL's password with ***. A value that does
-// not parse but still looks like it carries userinfo is hidden whole.
-func redactProxyURL(raw string) string {
+// redactURL strips secret-bearing parts from an exported URL: userinfo is
+// removed whole (a username can itself be a token), sensitive query
+// parameters are masked, and the fragment is dropped. A value that does not
+// parse but still looks like it carries userinfo or a query is hidden whole.
+func redactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		if strings.Contains(raw, "@") {
+		if strings.Contains(raw, "@") || strings.Contains(raw, "?") {
 			return "***"
 		}
 		return raw
 	}
-	if u.User != nil {
-		if _, hasPassword := u.User.Password(); hasPassword {
-			u.User = url.UserPassword(u.User.Username(), "***")
+	u.User = nil
+	u.Fragment = ""
+	u.RawFragment = ""
+	if u.RawQuery != "" {
+		q := u.Query()
+		for key, values := range q {
+			if sensitiveKey(key) {
+				for i := range values {
+					values[i] = "***"
+				}
+				q[key] = values
+			}
 		}
+		u.RawQuery = q.Encode()
 	}
 	return u.String()
+}
+
+// redactProxyURL is redactURL for proxies, keeping a plain username when a
+// password is present (the password becomes ***): the username alone is
+// configuration an import wants back, unless there is no password, in
+// which case the username may itself be the token and is masked.
+func redactProxyURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User == nil {
+		return redactURL(raw)
+	}
+	username := u.User.Username()
+	if _, hasPassword := u.User.Password(); !hasPassword {
+		return redactURL(raw)
+	}
+	redacted := redactURL(raw)
+	parsed, err := url.Parse(redacted)
+	if err != nil {
+		return redacted
+	}
+	parsed.User = url.UserPassword(username, "***")
+	return parsed.String()
 }
 
 // sensitiveKey reports whether a header or config key names a secret by
@@ -295,12 +329,20 @@ func redactProxyURL(raw string) string {
 // harmless value costs less than one that leaks a credential.
 func sensitiveKey(key string) bool {
 	lower := strings.ToLower(key)
-	for _, marker := range []string{"authorization", "cookie", "secret", "token", "password", "passwd", "salt", "api-key", "apikey", "auth"} {
+	for _, marker := range []string{"authorization", "cookie", "secret", "token", "password", "passwd", "salt", "key", "private", "session", "credential", "bearer", "signature", "auth"} {
 		if strings.Contains(lower, marker) {
 			return true
 		}
 	}
 	return false
+}
+
+// isURLKey reports whether a config key holds a URL whose userinfo or
+// query may carry a secret (apiBase and friends).
+func isURLKey(key string) bool {
+	lower := strings.ToLower(key)
+	return strings.HasSuffix(lower, "url") || strings.HasSuffix(lower, "base") ||
+		lower == "endpoint" || lower == "host"
 }
 
 // maskSensitiveHeaders masks the values of secret-bearing headers, keeping
@@ -311,7 +353,8 @@ func maskSensitiveHeaders(headers map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(headers))
 	for k, v := range headers {
-		if sensitiveKey(k) {
+		lower := strings.ToLower(strings.TrimSpace(v))
+		if sensitiveKey(k) || strings.HasPrefix(lower, "bearer ") || strings.HasPrefix(lower, "basic ") {
 			out[k] = secretbox.Mask(v)
 		} else {
 			out[k] = v
@@ -327,11 +370,21 @@ func sanitizeConfigValue(value any) any {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, item := range v {
-			if sensitiveKey(k) {
-				if text, ok := item.(string); ok && text != "" {
+			if text, ok := item.(string); ok && text != "" {
+				switch {
+				case sensitiveKey(k):
 					out[k] = secretbox.Mask(text)
 					continue
+				case isURLKey(k):
+					out[k] = redactURL(text)
+					continue
 				}
+			}
+			if sensitiveKey(k) {
+				// A secret-named container masks every string leaf inside
+				// it, whatever the inner keys are called.
+				out[k] = maskAllStrings(item)
+				continue
 			}
 			out[k] = sanitizeConfigValue(item)
 		}
@@ -340,6 +393,31 @@ func sanitizeConfigValue(value any) any {
 		out := make([]any, len(v))
 		for i, item := range v {
 			out[i] = sanitizeConfigValue(item)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+// maskAllStrings masks every string leaf of a nested config value.
+func maskAllStrings(value any) any {
+	switch v := value.(type) {
+	case string:
+		if v == "" {
+			return v
+		}
+		return secretbox.Mask(v)
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			out[k] = maskAllStrings(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = maskAllStrings(item)
 		}
 		return out
 	default:
@@ -395,7 +473,7 @@ func (s *Service) Export(ctx context.Context) (ExportBundle, error) {
 	out := ExportBundle{
 		Version:    version.String(),
 		ExportedAt: time.Now().UnixMilli(),
-		Settings:   s.d.Cfg.FileView(),
+		Settings:   sanitizeConfigValue(s.d.Cfg.FileView()).(map[string]any),
 		Models:     models,
 		Endpoints:  endpoints,
 	}

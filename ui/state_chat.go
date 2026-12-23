@@ -348,11 +348,16 @@ func (s *uiState) startChat(text string) bool {
 // chatAppendDelta adds one streamed fragment to the pending answer.
 func (s *uiState) chatAppendDelta(id int64, delta string) {
 	msg := s.chatMessageByID(id)
-	if msg == nil || !msg.Pending || delta == "" {
+	if msg == nil || !msg.Pending {
 		return
 	}
+	// An empty delta is the first-output signal for a thinking/tool chunk:
+	// it stamps TTFT without adding text.
 	if msg.TTFT == 0 {
 		msg.TTFT = time.Since(msg.Started)
+	}
+	if delta == "" {
+		return
 	}
 	msg.Text += delta
 }

@@ -374,10 +374,13 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
   "finishReason": "stop", "errorType": null, "clientDisconnected": false }
 ```
 
-`tokensPerSecond` 是该请求的生成速度（派生字段，不落库）：流式且有首字时间时
-`(outputTokens - 1) / ((durationMs - ttftMs) / 1000)`，即首字之后其余输出的
-产出速率；非流式或无首字时间时 `outputTokens / (durationMs / 1000)`。
-无输出或耗时为 0 时为 `0`。
+`tokensPerSecond` 是该请求的生成速度（派生字段，不落库）：`ttftMs` 为首个
+输出 token（thinking / 文本 / 工具调用任一）到达时间。流式且
+`outputTokens > 1` 且 `durationMs > ttftMs > 0` 时
+`(outputTokens - 1) / ((durationMs - ttftMs) / 1000)`，即首 token 之后其余
+输出（含 reasoning token）的产出速率；其余情况（非流式、无首 token 时间、
+`outputTokens = 1`、`ttftMs >= durationMs`）回退
+`outputTokens / (durationMs / 1000)`。无输出或耗时为 0 时为 `0`。
 
 ### 2.10 设置
 

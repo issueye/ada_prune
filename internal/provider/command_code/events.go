@@ -276,7 +276,19 @@ func decodeError(ev *Event) (status int, code, message string, verdict gateway.Q
 	if reported == 0 {
 		reported = 502
 	}
-	return reported, code, message, classify(reported, "")
+	// Classify on the event's own payload, not an empty body: a window
+	// verdict needs the rateLimit block (or a USAGE_EXCEEDED code/message),
+	// and an in-band 429 must block the credential exactly like a non-2xx
+	// refusal does. Re-marshalling keeps one classification path.
+	body := message
+	if ev != nil && ev.Error != nil {
+		if raw, err := json.Marshal(struct {
+			Error *EventError `json:"error"`
+		}{Error: ev.Error}); err == nil {
+			body = string(raw)
+		}
+	}
+	return reported, code, message, classify(reported, body)
 }
 
 var embeddedStatus = regexp.MustCompile(`^<(\d{3})>`)

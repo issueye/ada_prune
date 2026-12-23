@@ -268,7 +268,10 @@ func (s *chatSSE) event(block string) {
 	var event struct {
 		Choices []struct {
 			Delta struct {
-				Content json.RawMessage `json:"content"`
+				Content          json.RawMessage `json:"content"`
+				ReasoningContent string          `json:"reasoning_content"`
+				Reasoning        string          `json:"reasoning"`
+				ToolCalls        json.RawMessage `json:"tool_calls"`
 			} `json:"delta"`
 			FinishReason *string `json:"finish_reason"`
 		} `json:"choices"`
@@ -290,6 +293,13 @@ func (s *chatSSE) event(block string) {
 		return
 	}
 	for _, choice := range event.Choices {
+		// A thinking or tool delta is first output too: signal it with an
+		// empty delta so the UI stamps TTFT then, matching the relay's
+		// request-log definition. The thinking text itself is not shown.
+		if (choice.Delta.ReasoningContent != "" || choice.Delta.Reasoning != "" ||
+			len(choice.Delta.ToolCalls) > 0) && s.onDelta != nil {
+			s.onDelta("")
+		}
 		if text := chatContent(choice.Delta.Content); text != "" {
 			s.text.WriteString(text)
 			if s.onDelta != nil {

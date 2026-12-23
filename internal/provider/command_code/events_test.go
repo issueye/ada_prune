@@ -164,6 +164,32 @@ func TestDecodeStreamErrorEvent(t *testing.T) {
 	}
 }
 
+// TestDecodeStreamErrorVerdicts pins in-band quota classification: a 429
+// with a rateLimit block is a window verdict, a bare 429 is a transient
+// rate limit, and USAGE_EXCEEDED in the code is a usage window.
+func TestDecodeStreamErrorVerdicts(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		kind gateway.QuotaKind
+	}{
+		{"window", `{"type":"error","error":{"message":"window exhausted","statusCode":429,"rateLimit":{"window":"fiveHour","reset":4102444800000}}}`, gateway.QuotaWindow},
+		{"usage exceeded code", `{"type":"error","error":{"message":"done","code":"USAGE_EXCEEDED","statusCode":429}}`, gateway.QuotaWindow},
+		{"transient", `{"type":"error","error":{"message":"slow down","statusCode":429}}`, gateway.QuotaRateLimit},
+		{"credit", `{"type":"error","error":{"message":"no credit","statusCode":402}}`, gateway.QuotaCredit},
+	}
+	for _, tc := range cases {
+		_, err := decodeAll(t, tc.body)
+		var streamErr *StreamError
+		if !errors.As(err, &streamErr) {
+			t.Fatalf("%s: err = %T %v, want *StreamError", tc.name, err, err)
+		}
+		if streamErr.Verdict.Kind != tc.kind {
+			t.Errorf("%s: verdict = %+v, want kind %s", tc.name, streamErr.Verdict, tc.kind)
+		}
+	}
+}
+
 func TestDecodeStreamZeroOutputZeroesUsage(t *testing.T) {
 	body := `{"type":"finish","finishReason":"stop","totalUsage":{"inputTokens":900,"outputTokens":0}}`
 	chunks, err := decodeAll(t, body)

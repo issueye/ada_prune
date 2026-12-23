@@ -657,14 +657,19 @@ func TestExportNeverContainsSecrets(t *testing.T) {
 	if status, body := adminCall(t, srv, http.MethodPost, "/admin/api/providers", map[string]any{
 		"name":     "with secrets",
 		"kind":     "command_code",
-		"baseUrl":  upstream.URL,
-		"proxyUrl": "http://proxyuser:proxy-pass-123@127.0.0.1:7890",
+		"baseUrl":  "https://urluser:url-pass-111@example.invalid/v1?api_key=query-secret-222&region=eu",
+		"proxyUrl": "http://proxy-token-333@127.0.0.1:7890?token=proxy-query-444",
 		"extraHeaders": map[string]any{
+			"X-Key":         "xkey-secret-555",
+			"X-Custom":      "Bearer custom-secret-666",
 			"Authorization": "Bearer header-secret-456",
 			"x-team":        "core",
 		},
 		"adapterConfig": map[string]any{
 			"cliMode":         "agent",
+			"apiBase":         "https://apiuser:api-pass-777@example.invalid?access_token=api-query-888",
+			"privateKey":      "private-secret-999",
+			"credentials":     map[string]any{"value": "nested-secret-000"},
 			"fingerprintSalt": "salt-secret-789",
 		},
 	}); status != http.StatusCreated {
@@ -679,10 +684,13 @@ func TestExportNeverContainsSecrets(t *testing.T) {
 	if strings.Contains(raw, secret) {
 		t.Fatal("the export contains a plaintext credential secret")
 	}
-	for _, leaked := range []string{"proxy-pass-123", "header-secret-456", "salt-secret-789"} {
+	for _, leaked := range []string{"url-pass-111", "urluser", "query-secret-222", "proxy-token-333", "proxy-query-444", "header-secret-456", "xkey-secret-555", "custom-secret-666", "api-pass-777", "apiuser", "api-query-888", "private-secret-999", "nested-secret-000", "salt-secret-789"} {
 		if strings.Contains(raw, leaked) {
 			t.Fatalf("the export contains %q in plaintext", leaked)
 		}
+	}
+	if !strings.Contains(raw, "region=eu") {
+		t.Fatal("the export should keep non-sensitive query parameters")
 	}
 	if !strings.Contains(raw, "core") {
 		t.Fatal("the export should keep non-sensitive header values")

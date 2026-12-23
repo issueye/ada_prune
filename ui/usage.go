@@ -259,6 +259,12 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 		"day": "日期", "model": "模型", "provider": "供应商", "clientKey": "密钥",
 	}[s.usageGroup]
 
+	// Narrow windows cannot fit every column plus the totals strip (which
+	// does not scroll with the table): shrink the label columns and drop
+	// the cache column there instead of clipping the fee total.
+	winW, _ := c.Size()
+	compact := winW > 0 && winW < 1100
+
 	// Label columns lead; the metric columns after them are the same for
 	// every grouping.
 	type labelColumn struct {
@@ -268,30 +274,65 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 	}
 	var labels []labelColumn
 	if s.usageGroup == "dayModel" {
+		dateWidth, modelWidth := float32(104), float32(196)
+		if compact {
+			dateWidth, modelWidth = 88, 140
+		}
 		labels = []labelColumn{
-			{"日期", 104, func(r store.UsageRow) string { return r.Day }},
-			{"模型", 196, func(r store.UsageRow) string { return r.Model }},
+			{"日期", dateWidth, func(r store.UsageRow) string { return r.Day }},
+			{"模型", modelWidth, func(r store.UsageRow) string { return r.Model }},
 		}
 	} else {
 		group := s.usageGroup
+		labelWidth := float32(240)
+		if compact {
+			labelWidth = 180
+		}
 		labels = []labelColumn{
-			{label, 240, func(r store.UsageRow) string { return usageLabel(group, r) }},
+			{label, labelWidth, func(r store.UsageRow) string { return usageLabel(group, r) }},
 		}
 	}
-	columns := make([]gui.TableColumn, 0, len(labels)+6)
+
+	type metricColumn struct {
+		title string
+		width float32 // 0 = flexible (the fee column)
+		value func(store.UsageRow) string
+		total func(store.UsageSummary) string
+	}
+	metrics := []metricColumn{
+		{"请求", 72,
+			func(r store.UsageRow) string { return fmtInt(r.Requests) },
+			func(s store.UsageSummary) string { return fmtInt(s.Requests) }},
+		{"输入", 88,
+			func(r store.UsageRow) string { return fmtTokens(r.InputTokens) },
+			func(s store.UsageSummary) string { return fmtTokens(s.InputTokens) }},
+		{"输出", 88,
+			func(r store.UsageRow) string { return fmtTokens(r.OutputTokens) },
+			func(s store.UsageSummary) string { return fmtTokens(s.OutputTokens) }},
+	}
+	if !compact {
+		metrics = append(metrics, metricColumn{"缓存", 88,
+			func(r store.UsageRow) string { return fmtTokens(r.CachedTokens) },
+			func(s store.UsageSummary) string { return fmtTokens(s.CachedTokens) }})
+	}
+	metrics = append(metrics,
+		metricColumn{"合计", 88,
+			func(r store.UsageRow) string { return fmtTokens(r.InputTokens + r.OutputTokens) },
+			func(s store.UsageSummary) string { return fmtTokens(s.InputTokens + s.OutputTokens) }},
+		metricColumn{"费用", 0,
+			func(r store.UsageRow) string { return "$" + fmtMoney(r.Cost) },
+			func(s store.UsageSummary) string { return "$" + fmtMoney(s.Cost) }},
+	)
+
+	columns := make([]gui.TableColumn, 0, len(labels)+len(metrics))
 	labelWidth := float32(0)
 	for _, l := range labels {
 		columns = append(columns, gui.TableColumn{Title: l.title, Width: l.width})
 		labelWidth += l.width
 	}
-	columns = append(columns,
-		gui.TableColumn{Title: "请求", Width: 72, Align: gui.End},
-		gui.TableColumn{Title: "输入", Width: 88, Align: gui.End},
-		gui.TableColumn{Title: "输出", Width: 88, Align: gui.End},
-		gui.TableColumn{Title: "缓存", Width: 88, Align: gui.End},
-		gui.TableColumn{Title: "合计", Width: 88, Align: gui.End},
-		gui.TableColumn{Title: "费用", Align: gui.End},
-	)
+	for _, m := range metrics {
+		columns = append(columns, gui.TableColumn{Title: m.title, Width: m.width, Align: gui.End})
+	}
 
 	summary := s.usage.Summary
 	surface(c, func() {
@@ -304,47 +345,31 @@ func (s *uiState) usageTableCard(c *gui.Context, rows []store.UsageRow) {
 			}
 			entry := rows[row]
 			if col < len(labels) {
-				gui.Text(c, labels[col].value(entry)).FontSize(fsBody).SingleLine()
+				text := labels[col].value(entry)
+				gui.Text(c, text).FontSize(fsBody).SingleLine().Tooltip(text)
 				return
 			}
-			switch col - len(labels) {
-			case 0:
-				gui.Text(c, fmtInt(entry.Requests)).FontSize(fsBody).Font(monoFamily)
-			case 1:
-				gui.Text(c, fmtTokens(entry.InputTokens)).FontSize(fsBody).Font(monoFamily).
-					TextColor(t.TextMuted)
-			case 2:
-				gui.Text(c, fmtTokens(entry.OutputTokens)).FontSize(fsBody).Font(monoFamily).
-					TextColor(t.TextMuted)
-			case 3:
-				gui.Text(c, fmtTokens(entry.CachedTokens)).FontSize(fsBody).Font(monoFamily).
-					TextColor(t.TextMuted)
-			case 4:
-				gui.Text(c, fmtTokens(entry.InputTokens+entry.OutputTokens)).FontSize(fsBody).
-					Font(monoFamily)
-			case 5:
-				gui.Text(c, "$"+fmtMoney(entry.Cost)).FontSize(fsBody).Font(monoFamily).
-					TextColor(t.TextMuted)
+			metric := metrics[col-len(labels)]
+			text := gui.Text(c, metric.value(entry)).FontSize(fsBody).Font(monoFamily)
+			if metric.title != "请求" && metric.title != "合计" {
+				text.TextColor(t.TextMuted)
 			}
 		})
 		// The totals strip closes the surface under its own hairline, with
 		// the same column widths and the same alignments as the table above.
-		total := summary.InputTokens + summary.OutputTokens
-		num := func(text string, width float32) {
-			gui.Text(c, text).FontSize(fsLabel).Font(monoFamily).Width(width).
-				TextAlign(gui.End).SingleLine()
-		}
 		gui.Row(c).FillWidth().Padding(9, cardPadding).Gap(0).
 			BorderWidth(1, 0, 0, 0).BorderColor(t.Border).
 			AlignItems(gui.Center).Children(func() {
 			gui.Text(c, "合计").FontSize(fsLabel).Bold().Width(labelWidth)
-			num(fmtInt(summary.Requests), 72)
-			num(fmtTokens(summary.InputTokens), 88)
-			num(fmtTokens(summary.OutputTokens), 88)
-			num(fmtTokens(summary.CachedTokens), 88)
-			num(fmtTokens(total), 88)
-			gui.Text(c, "$"+fmtMoney(summary.Cost)).FontSize(fsLabel).Font(monoFamily).
-				Grow(1).TextAlign(gui.End).SingleLine()
+			for _, m := range metrics {
+				cell := gui.Text(c, m.total(summary)).FontSize(fsLabel).
+					Font(monoFamily).TextAlign(gui.End).SingleLine()
+				if m.width > 0 {
+					cell.Width(m.width)
+				} else {
+					cell.Grow(1)
+				}
+			}
 		})
 	})
 }

@@ -40,6 +40,14 @@ func Run() error {
 	if err != nil {
 		return fmt.Errorf("desktop: bind %s:%d: %w", cfg.Host, cfg.Port, err)
 	}
+	// Refuse a non-loopback bind without an admin token before any window
+	// exists: Serve runs in a goroutine, and its immediate refusal would
+	// otherwise race window creation and leave a live window advertising a
+	// dead gateway.
+	if err := a.CheckServe(ln); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("desktop: %w（请设置 PRUNE_ADMIN_TOKEN，或把监听地址改回 127.0.0.1）", err)
+	}
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- a.Serve(ln) }()
 
@@ -52,6 +60,9 @@ func Run() error {
 		win      *mygo.Window
 		tray     *mygo.Tray
 		quitting bool
+		// serveErrPending holds a serve failure that arrived before the
+		// window existed; WhenReady flashes it on the first frame.
+		serveErrPending error
 	)
 
 	showWindow := func() {
@@ -106,6 +117,10 @@ func Run() error {
 		if boundPort != cfg.Port {
 			state.flash(fmt.Sprintf("端口 %d 被占用，服务改用 %d", cfg.Port, boundPort), true)
 		}
+		if serveErrPending != nil {
+			state.flash("服务已停止: "+serveErrPending.Error(), true)
+			serveErrPending = nil
+		}
 		state.reloadQuiet()
 
 		installed, trayErr := setUpTray(showWindow, quit)
@@ -150,10 +165,13 @@ func Run() error {
 		if serveErr == nil || quitting {
 			return
 		}
+		_ = ln.Close()
 		if win != nil && !win.IsDestroyed() {
 			win.Update(func() {
 				state.flash("服务已停止: "+serveErr.Error(), true)
 			})
+		} else {
+			serveErrPending = serveErr
 		}
 	}()
 

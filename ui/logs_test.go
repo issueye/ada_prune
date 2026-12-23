@@ -26,3 +26,15 @@ func TestLogsShowTokensPerSecond(t *testing.T) {
 		t.Fatalf("first log row has no derived speed: %+v", state.logs.Rows)
 	}
 }
+
+// TestFmtTokensPerSecond pins the speed formatting, including the K
+// abbreviation for batched-flush outliers.
+func TestFmtTokensPerSecond(t *testing.T) {
+	for v, want := range map[float64]string{
+		0: "-", 4.25: "4.2", 78.07: "78", 999.4: "999", 25000: "25.0K",
+	} {
+		if got := fmtTokensPerSecond(v); got != want {
+			t.Errorf("fmtTokensPerSecond(%v) = %q, want %q", v, got, want)
+		}
+	}
+}
