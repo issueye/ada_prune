@@ -61,6 +61,34 @@ type Snapshot struct {
 	AccountUsageRefreshMs   int64 `json:"accountUsageRefreshMs"`
 	DriftCheckIntervalMs    int64 `json:"driftCheckIntervalMs"`
 	IdleWindowSweepInterval int64 `json:"idleWindowSweepIntervalMs"`
+
+	// Privacy is the rule-based redaction policy (P24). It is opt-in:
+	// Enabled defaults to false so existing behaviour is unchanged.
+	Privacy PrivacySettings `json:"privacy"`
+}
+
+// PrivacySettings mirrors gateway/privacy.Policy in file form. The config
+// package stays free of gateway imports; the composition root converts.
+type PrivacySettings struct {
+	Enabled bool            `json:"enabled"`
+	Action  string          `json:"action"` // redact | block | warn
+	Restore bool            `json:"restore"`
+	Kinds   map[string]bool `json:"kinds"`
+}
+
+// DefaultPrivacySettings returns the opt-in defaults: off, redact, restore
+// on, every kind on.
+func DefaultPrivacySettings() PrivacySettings {
+	return PrivacySettings{
+		Enabled: false,
+		Action:  "redact",
+		Restore: true,
+		Kinds: map[string]bool{
+			"email": true, "phone": true, "payment_card": true,
+			"common_secret": true, "ip_address": true, "local_path": true,
+			"cn_id_card": true,
+		},
+	}
 }
 
 // Defaults returns the values written on first run.
@@ -82,6 +110,7 @@ func Defaults() Snapshot {
 		AccountUsageRefreshMs:   300_000,
 		DriftCheckIntervalMs:    86_400_000,
 		IdleWindowSweepInterval: 60_000,
+		Privacy:                 DefaultPrivacySettings(),
 	}
 }
 
@@ -219,6 +248,28 @@ func (s *Store) Save(patch map[string]any) (SaveResult, error) {
 		}
 	}
 
+	if raw, ok := cleaned["privacy"]; ok {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return result, fmt.Errorf("config: privacy settings are not an object")
+		}
+		var privacy PrivacySettings
+		if err := json.Unmarshal(encoded, &privacy); err != nil {
+			return result, fmt.Errorf("config: privacy settings are malformed")
+		}
+		if privacy.Action == "" {
+			privacy.Action = "redact"
+		}
+		if err := ValidatePrivacy(privacy); err != nil {
+			return result, err
+		}
+		// Store the normalised object so the file always carries the
+		// complete policy the operator saved.
+		var normalised map[string]any
+		_ = json.Unmarshal(mustJSON(privacy), &normalised)
+		cleaned["privacy"] = normalised
+	}
+
 	for k, v := range cleaned {
 		file[k] = v
 	}
@@ -330,6 +381,14 @@ func mergeFile(base Snapshot, file map[string]any) Snapshot {
 		return out
 	}
 	_ = json.Unmarshal(raw, &out)
+	// A hand-edited partial privacy object gets the missing pieces from
+	// the defaults instead of a zero policy that would fail validation.
+	if out.Privacy.Action == "" {
+		out.Privacy.Action = "redact"
+	}
+	if out.Privacy.Kinds == nil {
+		out.Privacy.Kinds = DefaultPrivacySettings().Kinds
+	}
 	return out
 }
 
@@ -395,8 +454,26 @@ func pinnedKeys() []string {
 	return out
 }
 
+// ValidatePrivacy reports a redaction policy that cannot be honoured.
+func ValidatePrivacy(p PrivacySettings) error {
+	switch p.Action {
+	case "redact", "block", "warn":
+	default:
+		return fmt.Errorf("config: privacy action %q is not redact, block or warn", p.Action)
+	}
+	for kind := range p.Kinds {
+		if _, known := DefaultPrivacySettings().Kinds[kind]; !known {
+			return fmt.Errorf("config: unknown privacy kind %q", kind)
+		}
+	}
+	return nil
+}
+
 // Validate reports configuration that cannot work.
 func (s Snapshot) Validate() error {
+	if err := ValidatePrivacy(s.Privacy); err != nil {
+		return err
+	}
 	switch {
 	case s.Port < 1 || s.Port > 65535:
 		return fmt.Errorf("config: port %d is out of range 1..65535", s.Port)
@@ -428,6 +505,11 @@ func writableKeys() map[string]bool {
 		}
 	}
 	return out
+}
+
+func mustJSON(v any) []byte {
+	raw, _ := json.Marshal(v)
+	return raw
 }
 
 func snapshotMap(s Snapshot) map[string]any {

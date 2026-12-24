@@ -324,6 +324,17 @@ func (s *uiState) apply(page string, f fetched) {
 		s.usageRefreshText = strconv.FormatInt(f.settings.AccountUsageRefreshMs/1000, 10)
 		s.driftCheckText = strconv.FormatInt(f.settings.DriftCheckIntervalMs/1000, 10)
 		s.idleSweepText = strconv.FormatInt(f.settings.IdleWindowSweepInterval/1000, 10)
+		s.privacyEnabled = f.settings.Privacy.Enabled
+		s.privacyAction = f.settings.Privacy.Action
+		if s.privacyAction == "" {
+			s.privacyAction = "redact"
+		}
+		s.privacyRestore = f.settings.Privacy.Restore
+		s.privacyKinds = map[string]bool{}
+		for _, kind := range privacyKindLabels {
+			on, present := f.settings.Privacy.Kinds[kind.Key]
+			s.privacyKinds[kind.Key] = !present || on
+		}
 		s.settingsBase = s.settingsFields()
 		if s.settingsSection == "" {
 			s.settingsSection = "服务"

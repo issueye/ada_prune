@@ -177,7 +177,8 @@ CREATE TABLE IF NOT EXISTS requests (
   cost                REAL    NOT NULL DEFAULT 0,
   finish_reason       TEXT    NOT NULL DEFAULT '',
   error_type          TEXT    NOT NULL DEFAULT '',
-  client_disconnected INTEGER NOT NULL DEFAULT 0
+  client_disconnected INTEGER NOT NULL DEFAULT 0,
+  privacy_summary     TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(ts);
 CREATE INDEX IF NOT EXISTS idx_requests_provider ON requests(provider_id);
@@ -294,7 +295,10 @@ func (s *Store) Migrate() error {
 	}
 	// CREATE TABLE IF NOT EXISTS cannot extend a table an older binary made,
 	// so post-dated columns are backfilled one by one.
-	return s.ensureColumn("client_keys", "key_encrypted", "TEXT")
+	if err := s.ensureColumn("client_keys", "key_encrypted", "TEXT"); err != nil {
+		return err
+	}
+	return s.ensureColumn("requests", "privacy_summary", "TEXT NOT NULL DEFAULT ''")
 }
 
 // ensureColumn adds one column when the existing table predates it. table and

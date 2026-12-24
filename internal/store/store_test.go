@@ -730,3 +730,35 @@ func mustModelID(t *testing.T, s *Store, publicName string) int64 {
 	}
 	return m.ID
 }
+
+func TestRequestPrivacySummaryRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.InsertRequest(RequestRecord{
+		TS: 1_793_500_000_000, Endpoint: "/v1/chat/completions",
+		InboundProtocol: "openai_chat", Model: "m1", StatusCode: 200,
+		PrivacySummary: `{"action":"redact","hits":{"email":1,"phone":2}}`,
+	}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
+	if err := s.InsertRequest(RequestRecord{
+		TS: 1_793_500_000_001, Endpoint: "/v1/chat/completions",
+		InboundProtocol: "openai_chat", Model: "m1", StatusCode: 200,
+	}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
+	page, err := s.ListRequests(LogsFilter{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(page.Rows) != 2 {
+		t.Fatalf("rows = %d", len(page.Rows))
+	}
+	// Newest first: the plain row has no audit, the older one parses.
+	if page.Rows[0].Privacy != nil {
+		t.Errorf("plain row gained a privacy audit: %+v", page.Rows[0].Privacy)
+	}
+	audit := page.Rows[1].Privacy
+	if audit == nil || audit.Action != "redact" || audit.Hits["email"] != 1 || audit.Hits["phone"] != 2 {
+		t.Errorf("privacy audit = %+v", audit)
+	}
+}

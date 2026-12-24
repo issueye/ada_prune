@@ -274,6 +274,15 @@ type uiState struct {
 	idleSweepText    string
 	// settingsSection is the left-hand category the settings page shows.
 	settingsSection string
+	// Privacy redaction form state (the 隐私脱敏 settings section).
+	privacyEnabled bool
+	privacyAction  string
+	privacyRestore bool
+	privacyKinds   map[string]bool
+	// Dry-run preview state; never persisted.
+	privacyDryRunText    string
+	privacyDryRunHits    string
+	privacyDryRunPreview string
 }
 
 // routeMemberDraft is one model row of the route form. Weight is preserved

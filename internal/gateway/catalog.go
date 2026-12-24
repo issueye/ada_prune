@@ -64,6 +64,10 @@ type Record struct {
 	FinishReason       string
 	ErrorType          string
 	ClientDisconnected bool
+	// PrivacySummary is the JSON redaction audit (action + per-kind hit
+	// counts), empty when redaction was off or nothing matched. It never
+	// carries originals or placeholders.
+	PrivacySummary string
 }
 
 // Recorder receives finished calls. Implementations must not block the request

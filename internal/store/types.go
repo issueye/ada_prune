@@ -167,6 +167,13 @@ type Endpoint struct {
 	Builtin bool `json:"builtin"`
 }
 
+// PrivacySummary is the redaction audit of one request: the action taken
+// and per-kind hit counts. It never carries originals or placeholders.
+type PrivacySummary struct {
+	Action string         `json:"action"`
+	Hits   map[string]int `json:"hits"`
+}
+
 // RequestRecord is one data-plane call, as written to the requests table.
 type RequestRecord struct {
 	TS                 int64
@@ -188,6 +195,9 @@ type RequestRecord struct {
 	FinishReason       string
 	ErrorType          string
 	ClientDisconnected bool
+	// PrivacySummary is the JSON audit summary, empty when redaction was
+	// off or nothing matched.
+	PrivacySummary string
 }
 
 // RequestRow is one request log row as the API returns it.
@@ -217,6 +227,10 @@ type RequestRow struct {
 	FinishReason       string  `json:"finishReason"`
 	ErrorType          string  `json:"errorType"`
 	ClientDisconnected bool    `json:"clientDisconnected"`
+	// Privacy is the redaction audit, present only when the request had
+	// hits. The raw column stays unexported.
+	Privacy        *PrivacySummary `json:"privacy,omitempty"`
+	privacySummary string
 }
 
 // ComputeTokensPerSecond is one request's generation speed in output
@@ -238,6 +252,12 @@ func ComputeTokensPerSecond(outputTokens, durationMs, ttftMs int64, stream bool)
 // derive fills the fields computed from the stored ones.
 func (r *RequestRow) derive() {
 	r.TokensPerSecond = ComputeTokensPerSecond(r.OutputTokens, r.DurationMs, r.TTFTMs, r.Stream)
+	if r.privacySummary != "" {
+		var summary PrivacySummary
+		if err := json.Unmarshal([]byte(r.privacySummary), &summary); err == nil && len(summary.Hits) > 0 {
+			r.Privacy = &summary
+		}
+	}
 }
 
 // UsageRow is one aggregated usage bucket.

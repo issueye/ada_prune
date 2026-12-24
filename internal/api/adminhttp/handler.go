@@ -75,6 +75,9 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "settings":
 		h.settings(w, r)
 		return
+	case "privacy":
+		h.privacy(w, r, segments)
+		return
 	case "logs":
 		h.logs(w, r)
 		return
@@ -124,6 +127,27 @@ func (h *HTTPHandler) usage(w http.ResponseWriter, r *http.Request) {
 		GroupBy: store.UsageGroup(r.URL.Query().Get("groupBy")),
 	}
 	h.do(w, func() (any, error) { return h.svc.Usage(r.Context(), q) })
+}
+
+// privacy serves POST /admin/api/privacy/dry-run.
+func (h *HTTPHandler) privacy(w http.ResponseWriter, r *http.Request, segments []string) {
+	if len(segments) != 2 || segments[1] != "dry-run" {
+		writeError(w, http.StatusNotFound, "not found", "")
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
+		return
+	}
+	var body struct {
+		Text  string          `json:"text"`
+		Kinds map[string]bool `json:"kinds"`
+	}
+	if err := httpkit.DecodeJSON(r, maxAdminBody, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON body", "")
+		return
+	}
+	h.do(w, func() (any, error) { return h.svc.PrivacyDryRun(r.Context(), body.Text, body.Kinds) })
 }
 
 func (h *HTTPHandler) settings(w http.ResponseWriter, r *http.Request) {

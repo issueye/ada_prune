@@ -18,6 +18,7 @@ import (
 	"github.com/learningdog1/ada_prune/internal/api"
 	"github.com/learningdog1/ada_prune/internal/config"
 	"github.com/learningdog1/ada_prune/internal/gateway"
+	"github.com/learningdog1/ada_prune/internal/gateway/privacy"
 	"github.com/learningdog1/ada_prune/internal/logging"
 	"github.com/learningdog1/ada_prune/internal/paths"
 	"github.com/learningdog1/ada_prune/internal/provider"
@@ -121,6 +122,12 @@ func New(opts Options) (*App, error) {
 		NonStreamIdle: time.Duration(snap.NonStreamIdleMs) * time.Millisecond,
 	})
 	relay.SetDefaultModel(snap.DefaultModel)
+	// Redaction policy is read per call from the config snapshot, so the
+	// settings page toggle applies to the next request without a restart.
+	relay.SetPrivacySource(func() privacy.Policy {
+		p := cfg.Get().Privacy
+		return privacy.PolicyFrom(p.Enabled, p.Action, p.Restore, p.Kinds)
+	})
 	// The watchdogs are runtime-tunable from the settings page: every call
 	// reads the current snapshot, so a saved value applies to the next request
 	// without a restart. (The request-body cap in api.Server stays a startup

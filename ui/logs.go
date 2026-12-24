@@ -334,6 +334,12 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 		s.infoRow(c, "端点", r.Endpoint)
 	})
 
+	if r.Privacy != nil {
+		gui.Divider(c)
+		sectionKicker(c, "隐私脱敏")
+		s.infoRow(c, "审计", privacySummaryText(r.Privacy.Action, r.Privacy.Hits))
+	}
+
 	gui.Divider(c)
 
 	// The time line: first token and completion against the whole duration.

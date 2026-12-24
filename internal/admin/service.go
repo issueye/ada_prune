@@ -511,25 +511,26 @@ func (s *Service) Export(ctx context.Context) (ExportBundle, error) {
 
 // SettingsView is the settings form. Secrets are reported as booleans only.
 type SettingsView struct {
-	Port                    int      `json:"port"`
-	Host                    string   `json:"host"`
-	LogFile                 string   `json:"logFile"`
-	LogLevel                string   `json:"logLevel"`
-	LogRetentionDays        int      `json:"logRetentionDays"`
-	DefaultModel            string   `json:"defaultModel"`
-	AllowAnonymous          bool     `json:"allowAnonymous"`
-	MaxBodyMB               int64    `json:"maxBodyMB"`
-	StreamIdleMs            int64    `json:"streamIdleMs"`
-	NonStreamIdleMs         int64    `json:"nonStreamIdleMs"`
-	MaxInflight             int64    `json:"maxInflight"`
-	KeepAliveTimeoutMs      int64    `json:"keepAliveTimeoutMs"`
-	ModelRefreshIntervalMs  int64    `json:"modelRefreshIntervalMs"`
-	AccountUsageRefreshMs   int64    `json:"accountUsageRefreshMs"`
-	DriftCheckIntervalMs    int64    `json:"driftCheckIntervalMs"`
-	IdleWindowSweepInterval int64    `json:"idleWindowSweepIntervalMs"`
-	EnvPinned               []string `json:"envPinned"`
-	DataDir                 string   `json:"dataDir"`
-	ConfigPath              string   `json:"configPath"`
+	Port                    int                    `json:"port"`
+	Host                    string                 `json:"host"`
+	LogFile                 string                 `json:"logFile"`
+	LogLevel                string                 `json:"logLevel"`
+	LogRetentionDays        int                    `json:"logRetentionDays"`
+	DefaultModel            string                 `json:"defaultModel"`
+	AllowAnonymous          bool                   `json:"allowAnonymous"`
+	MaxBodyMB               int64                  `json:"maxBodyMB"`
+	StreamIdleMs            int64                  `json:"streamIdleMs"`
+	NonStreamIdleMs         int64                  `json:"nonStreamIdleMs"`
+	MaxInflight             int64                  `json:"maxInflight"`
+	KeepAliveTimeoutMs      int64                  `json:"keepAliveTimeoutMs"`
+	ModelRefreshIntervalMs  int64                  `json:"modelRefreshIntervalMs"`
+	AccountUsageRefreshMs   int64                  `json:"accountUsageRefreshMs"`
+	DriftCheckIntervalMs    int64                  `json:"driftCheckIntervalMs"`
+	IdleWindowSweepInterval int64                  `json:"idleWindowSweepIntervalMs"`
+	Privacy                 config.PrivacySettings `json:"privacy"`
+	EnvPinned               []string               `json:"envPinned"`
+	DataDir                 string                 `json:"dataDir"`
+	ConfigPath              string                 `json:"configPath"`
 }
 
 // Settings returns the effective configuration.
@@ -552,6 +553,7 @@ func (s *Service) Settings(ctx context.Context) (SettingsView, error) {
 		AccountUsageRefreshMs:   c.AccountUsageRefreshMs,
 		DriftCheckIntervalMs:    c.DriftCheckIntervalMs,
 		IdleWindowSweepInterval: c.IdleWindowSweepInterval,
+		Privacy:                 c.Privacy,
 		EnvPinned:               s.d.Cfg.PinnedKeys(),
 		DataDir:                 s.d.Dirs.Data,
 		ConfigPath:              s.d.Cfg.Path(),
@@ -570,6 +572,9 @@ type SaveSettingsResult struct {
 func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (SaveSettingsResult, error) {
 	if patch == nil {
 		return SaveSettingsResult{}, Errorf(400, "empty settings patch")
+	}
+	if err := validatePrivacyPatch(patch); err != nil {
+		return SaveSettingsResult{}, err
 	}
 	res, err := s.d.Cfg.Save(patch)
 	if err != nil {

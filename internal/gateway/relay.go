@@ -2,16 +2,19 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/learningdog1/ada_prune/internal/gateway/codec"
 	"github.com/learningdog1/ada_prune/internal/gateway/ir"
+	"github.com/learningdog1/ada_prune/internal/gateway/privacy"
 	"github.com/learningdog1/ada_prune/internal/logging"
 )
 
@@ -47,6 +50,9 @@ type Relay struct {
 	// watchdogs are runtime-tunable from the settings page, so a saved value
 	// applies to the next request without a restart.
 	limitsSource func() Limits
+	// privacySource, when set, supplies the redaction policy per call so a
+	// saved settings change applies to the next request. Nil means off.
+	privacySource func() privacy.Policy
 	// defaultModel is used when the request names none.
 	defaultModel string
 	now          func() time.Time
@@ -83,6 +89,18 @@ func (r *Relay) currentLimits() Limits {
 	return r.limits
 }
 
+// SetPrivacySource wires the per-call redaction policy. A nil source (the
+// default) keeps redaction off and the data plane byte-identical to before.
+func (r *Relay) SetPrivacySource(fn func() privacy.Policy) { r.privacySource = fn }
+
+// currentPrivacy returns this call's redaction policy.
+func (r *Relay) currentPrivacy() privacy.Policy {
+	if r.privacySource == nil {
+		return privacy.Policy{Action: privacy.ActionRedact}
+	}
+	return r.privacySource()
+}
+
 // SetDefaultModel configures the fallback model name.
 func (r *Relay) SetDefaultModel(name string) { r.defaultModel = name }
 
@@ -107,6 +125,9 @@ type CallRequest struct {
 	// Timeout caps one upstream exchange. It is combined with the provider
 	// timeout: the shorter positive value wins, zero means "provider only".
 	Timeout time.Duration
+	// privacySummary is filled in by Call once redaction has run; record
+	// copies it into every Record this call files.
+	privacySummary string
 }
 
 // Call serves one request. Errors are written to the response; the return value
@@ -151,6 +172,58 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 		return false
 	}
 
+	// Privacy redaction runs on the neutral IR, after routing and the
+	// capability check, before anything reaches an adapter. A policy that
+	// cannot be honoured fails closed: forwarding the original text would
+	// silently void the operator's setting.
+	var privacySession *privacy.Session
+	if policy := r.currentPrivacy(); policy.Enabled {
+		session, err := privacy.NewSession(policy)
+		if err != nil {
+			failure := NewClientError(http.StatusInternalServerError,
+				"privacy redaction unavailable; request refused")
+			r.writeError(w, in.Inbound, failure)
+			r.record(in, route, Credential{}, Record{
+				TS: started.UnixMilli(), StatusCode: failure.Status, Stream: req.Stream,
+				DurationMs: r.now().Sub(started).Milliseconds(), ErrorType: "privacy_failed",
+			})
+			return false
+		}
+		if policy.Action == privacy.ActionRedact {
+			session.ApplyRequest(req)
+		} else {
+			session.ScanRequest(req)
+		}
+		summary := session.Summary()
+		if summary.Total() > 0 {
+			if raw, err := json.Marshal(summary); err == nil {
+				in.privacySummary = string(raw)
+			}
+		}
+		if policy.Action == privacy.ActionBlock && summary.Total() > 0 {
+			kinds := make([]string, 0, len(summary.KindsHit()))
+			for _, kind := range summary.KindsHit() {
+				kinds = append(kinds, string(kind))
+			}
+			failure := &ClientError{
+				Status: http.StatusBadRequest,
+				Type:   "invalid_request_error",
+				Code:   "privacy_blocked",
+				Message: "request blocked by privacy policy: sensitive content detected (" +
+					strings.Join(kinds, ", ") + ")",
+			}
+			r.writeError(w, in.Inbound, failure)
+			r.record(in, route, Credential{}, Record{
+				TS: started.UnixMilli(), StatusCode: failure.Status, Stream: req.Stream,
+				DurationMs: r.now().Sub(started).Milliseconds(), ErrorType: "privacy_blocked",
+			})
+			return false
+		}
+		if policy.Action == privacy.ActionRedact && policy.Restore {
+			privacySession = session
+		}
+	}
+
 	// Upstreams address models by their own name, not the gateway's public one.
 	req.Model = route.Model.UpstreamName
 
@@ -168,9 +241,9 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 	// Content negotiation: a client that asked for a stream and one that did not
 	// take different paths, but both end in the same recorder.
 	if req.Stream {
-		return r.stream(ctx, w, in, route, credential, resp, req, started)
+		return r.stream(ctx, w, in, route, credential, resp, req, started, privacySession)
 	}
-	return r.buffered(w, in, route, credential, resp, req, started)
+	return r.buffered(w, in, route, credential, resp, req, started, privacySession)
 }
 
 // effectiveTimeout merges the provider and endpoint timeouts. Both are caps, so
@@ -325,7 +398,8 @@ func (b *cancelOnCloseBody) Close() error {
 
 // stream forwards the answer as the client's protocol expects it.
 func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallRequest,
-	route *Route, credential Credential, resp *http.Response, req *ir.ChatRequest, started time.Time) bool {
+	route *Route, credential Credential, resp *http.Response, req *ir.ChatRequest, started time.Time,
+	privacySession *privacy.Session) bool {
 	limits := r.currentLimits()
 	encoder, err := codec.Get(in.Inbound)
 	if err != nil {
@@ -354,6 +428,63 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 	// time.After per iteration would leak a timer per chunk.
 	idle := time.NewTimer(limits.StreamIdle)
 	defer idle.Stop()
+
+	// Placeholder restoration for the stream: one restorer per logical
+	// stream (a text block, one tool call's arguments), because a
+	// placeholder may be split across chunk boundaries. Held tails are
+	// flushed as synthetic chunks just before the finish chunk, so the
+	// client never sees a truncated placeholder or loses the tail.
+	type pendingRestore struct {
+		restorer *privacy.StreamRestorer
+		template ir.StreamChunk
+	}
+	restorers := map[string]*pendingRestore{}
+	var restorerOrder []string
+	restorerFor := func(key string, template ir.StreamChunk) *pendingRestore {
+		if existing, ok := restorers[key]; ok {
+			existing.template = template
+			return existing
+		}
+		created := &pendingRestore{restorer: privacySession.NewStreamRestorer(), template: template}
+		restorers[key] = created
+		restorerOrder = append(restorerOrder, key)
+		return created
+	}
+	writeChunk := func(chunk *ir.StreamChunk) bool {
+		if err := streamEncoder.Write(chunk); err != nil {
+			// Writing to a gone client: stop reading upstream.
+			r.record(in, route, credential, Record{
+				TS: started.UnixMilli(), StatusCode: 200, Stream: true, TTFTMs: ttft,
+				Usage: usage, FinishReason: finish, ClientDisconnected: true,
+				DurationMs: r.now().Sub(started).Milliseconds(),
+			})
+			return false
+		}
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		return true
+	}
+	flushRestorers := func() bool {
+		for _, key := range restorerOrder {
+			pending := restorers[key]
+			tail := pending.restorer.Flush()
+			if tail == "" {
+				continue
+			}
+			chunk := pending.template
+			if chunk.Kind == ir.ChunkToolCall {
+				chunk.ArgsDelta = tail
+				chunk.ArgsComplete = ""
+			} else {
+				chunk.Text = tail
+			}
+			if !writeChunk(&chunk) {
+				return false
+			}
+		}
+		return true
+	}
 
 	// fail reports why the stream stopped, in-band because the status line is
 	// already gone. It never writes the protocol's success terminator: a
@@ -500,17 +631,34 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 			if chunk.Kind == ir.ChunkDone {
 				continue
 			}
-			if err := streamEncoder.Write(chunk); err != nil {
-				// Writing to a gone client: stop reading upstream.
-				r.record(in, route, credential, Record{
-					TS: started.UnixMilli(), StatusCode: 200, Stream: true, TTFTMs: ttft,
-					Usage: usage, FinishReason: finish, ClientDisconnected: true,
-					DurationMs: r.now().Sub(started).Milliseconds(),
-				})
-				return false
+			if privacySession != nil && privacySession.HasPlaceholders() {
+				switch chunk.Kind {
+				case ir.ChunkText:
+					pending := restorerFor("text/"+itoa(chunk.Index), *chunk)
+					chunk.Text = pending.restorer.Push(chunk.Text)
+					if chunk.Text == "" {
+						continue // held: may be half a placeholder
+					}
+				case ir.ChunkToolCall:
+					key := "tool/" + chunk.ToolCallID + "/" + itoa(chunk.Index)
+					pending := restorerFor(key, *chunk)
+					if chunk.ArgsComplete != "" {
+						chunk.ArgsComplete = pending.restorer.Flush() +
+							privacySession.RestoreText(chunk.ArgsComplete)
+					} else {
+						chunk.ArgsDelta = pending.restorer.Push(chunk.ArgsDelta)
+						if chunk.ArgsDelta == "" {
+							continue
+						}
+					}
+				case ir.ChunkFinish:
+					if !flushRestorers() {
+						return false
+					}
+				}
 			}
-			if flusher, ok := w.(http.Flusher); ok {
-				flusher.Flush()
+			if !writeChunk(chunk) {
+				return false
 			}
 		}
 	}
@@ -599,7 +747,8 @@ func isTimeoutErr(err error) bool {
 
 // buffered serves a non-streaming client from the upstream body.
 func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
-	credential Credential, resp *http.Response, req *ir.ChatRequest, started time.Time) bool {
+	credential Credential, resp *http.Response, req *ir.ChatRequest, started time.Time,
+	privacySession *privacy.Session) bool {
 	limits := r.currentLimits()
 	raw, err := readBodyWithIdle(resp.Body, limits.MaxBodyBytes, limits.NonStreamIdle)
 	if errors.Is(err, errBodyIdle) || isTimeoutErr(err) {
@@ -645,6 +794,9 @@ func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
 	if err != nil {
 		r.writeError(w, in.Inbound, NewClientError(http.StatusBadRequest, "unsupported inbound protocol"))
 		return false
+	}
+	if privacySession != nil {
+		privacySession.RestoreResponse(canonical)
 	}
 	// Zero-output answers are a retryable upstream failure, not a valid empty
 	// response: returning 200 would make clients store an empty turn.
@@ -758,6 +910,7 @@ func (r *Relay) record(in CallRequest, route *Route, credential Credential, rec 
 	if r.recorder == nil {
 		return
 	}
+	rec.PrivacySummary = in.privacySummary
 	rec.Endpoint = in.Endpoint
 	rec.InProtocol = in.Inbound
 	rec.ClientKeyID = in.ClientKeyID

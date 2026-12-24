@@ -24,6 +24,7 @@ func (s *uiState) settingsFields() map[string]string {
 		"idleSweep":      strings.TrimSpace(s.idleSweepText),
 		"allowAnonymous": strconv.FormatBool(s.allowAnonymous),
 		"logFile":        strings.TrimSpace(s.logFileText),
+		"privacy":        s.privacyFieldValue(),
 	}
 }
 
@@ -50,7 +51,7 @@ func (s *uiState) changedSettings() []settingsChange {
 	}
 	fields := s.settingsFields()
 	order := []string{"host", "port", "keepAlive", "maxInflight", "defaultModel",
-		"maxBodyMB", "allowAnonymous", "modelRefresh", "usageRefresh", "driftCheck",
+		"maxBodyMB", "allowAnonymous", "privacy", "modelRefresh", "usageRefresh", "driftCheck",
 		"idleSweep", "logLevel", "logRetention", "logFile"}
 	labels := map[string]string{
 		"host": "监听地址", "port": "端口", "keepAlive": "keep-alive（秒）",
@@ -58,7 +59,7 @@ func (s *uiState) changedSettings() []settingsChange {
 		"allowAnonymous": "允许匿名", "modelRefresh": "模型刷新间隔（秒）",
 		"usageRefresh": "账号用量刷新间隔（秒）", "driftCheck": "漂移检查间隔（秒）",
 		"idleSweep": "空闲窗清扫间隔（秒）", "logLevel": "日志级别", "logRetention": "日志保留天数",
-		"logFile": "日志文件",
+		"logFile": "日志文件", "privacy": "隐私脱敏",
 	}
 	var out []settingsChange
 	for _, k := range order {
@@ -189,6 +190,12 @@ func (s *uiState) saveSettings() {
 		"accountUsageRefreshMs":     usageRefresh * 1000,
 		"driftCheckIntervalMs":      driftCheck * 1000,
 		"idleWindowSweepIntervalMs": idleSweep * 1000,
+		"privacy": map[string]any{
+			"enabled": s.privacyEnabled,
+			"action":  s.privacyAction,
+			"restore": s.privacyRestore,
+			"kinds":   s.privacyKindsPatch(),
+		},
 	}
 	go func() {
 		result, err := s.app.Admin.SaveSettings(context.Background(), patch)
@@ -242,4 +249,30 @@ func (s *uiState) validateSettings() string {
 		return "日志级别必须是 debug / info / warn / error 之一"
 	}
 	return ""
+}
+
+// privacyFieldValue is the privacy form flattened for dirty diffing.
+func (s *uiState) privacyFieldValue() string {
+	parts := []string{
+		strconv.FormatBool(s.privacyEnabled), s.privacyAction,
+		strconv.FormatBool(s.privacyRestore),
+	}
+	for _, kind := range privacyKindLabels {
+		parts = append(parts, kind.Key+"="+strconv.FormatBool(s.privacyKinds[kind.Key]))
+	}
+	return strings.Join(parts, "/")
+}
+
+// privacyKindsPatch is the kinds object sent on save: every known kind,
+// explicitly on or off. Before settings load it is nil, which the dry-run
+// reads as "the saved switches".
+func (s *uiState) privacyKindsPatch() map[string]bool {
+	if s.privacyKinds == nil {
+		return nil
+	}
+	out := make(map[string]bool, len(privacyKindLabels))
+	for _, kind := range privacyKindLabels {
+		out[kind.Key] = s.privacyKinds[kind.Key]
+	}
+	return out
 }

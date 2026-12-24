@@ -371,8 +371,13 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
   "statusCode": 200, "stream": true, "durationMs": 4210, "ttftMs": 380,
   "inputTokens": 1200, "outputTokens": 300, "cachedTokens": 800,
   "tokensPerSecond": 78.07, "cost": 0.0009, "estimated": false,
-  "finishReason": "stop", "errorType": null, "clientDisconnected": false }
+  "finishReason": "stop", "errorType": null, "clientDisconnected": false,
+  "privacy": { "action": "redact", "hits": { "email": 1, "common_secret": 2 } } }
 ```
+
+`privacy` 是隐私脱敏审计摘要（P24）：仅当该请求开启了脱敏且有命中时出现，
+`action` 为 `redact|block|warn`，`hits` 为每类命中次数。**绝不包含原文、
+占位符或映射关系**；未开启或零命中时该字段缺省。
 
 `tokensPerSecond` 是该请求的生成速度（派生字段，不落库）：`ttftMs` 为首个
 输出 token（thinking / 文本 / 工具调用任一）到达时间。流式且
@@ -392,6 +397,46 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 
 > `restartRequired` 覆盖 `host`、`port`、`maxBodyMB`、`maxInflight`、`keepAliveTimeoutMs`：
 > 它们在进程启动时读取，保存后需重启才生效。
+
+设置对象含 `privacy` 子对象（P24 隐私脱敏，规则版）：
+
+```json
+{
+  "privacy": {
+    "enabled": false,
+    "action": "redact",
+    "restore": true,
+    "kinds": {
+      "email": true, "phone": true, "payment_card": true,
+      "common_secret": true, "ip_address": true, "local_path": true,
+      "cn_id_card": true
+    }
+  }
+}
+```
+
+- `enabled` 默认 `false`（opt-in，关闭时数据面行为与此前完全一致）；
+- `action`：`redact`（替换为自然式占位符后转发，默认）/ `block`（命中即拒绝，
+  不打上游）/ `warn`（原文放行，仅记审计）；
+- `restore` 默认 `true`：把响应文本与工具调用参数中的占位符还原为原文
+  （流式跨 chunk 拼接还原）；关闭后客户端看到占位符；
+- `kinds` 每类开关默认全开；未知类别或非法 `action` 的补丁返回 400；
+- 保存后立即对新请求生效，无需重启。占位符映射只存在于单请求内存，
+  不落盘、不进日志。
+
+#### `POST /admin/api/privacy/dry-run`
+
+试运行：对一段文本做检测，返回命中类型计数与脱敏后预览。纯本地计算，
+不打上游、不落盘。请求体上限同控制面。`kinds` 可选，缺省用已保存的类别
+开关；传入时按传入值预览（未保存的表单状态也能试）。
+
+```json
+// 请求
+{ "text": "联系 alice@corp.com，密钥 sk-...", "kinds": { "email": true } }
+// 响应
+{ "hits": { "email": 1, "common_secret": 1 },
+  "preview": "联系 redacted-1a2b3c4d@private.invalid，密钥 sk-redacted-…" }
+```
 
 ### 2.11 运维
 
@@ -427,9 +472,14 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
    - 模型不存在/停用 → 404 not_found
    - 供应商停用 / 无可用凭据 → 429 upstream_unavailable
 7. 能力校验（stream/tools/vision × 适配器能力 × 模型能力）
-8. adapter.Do(...)
-9. 回写（非流式聚合 / 流式透传转换）
-10. 记账（日志 + 日聚合 + 客户端密钥额度）
+8. 隐私脱敏（开启时）：对 IR 的 system/messages 文本与工具结果文本做规则检测；
+   不碰工具定义 schema 与 thinking/signature 等不透明字段。
+   `block` 命中 → 400 `privacy_blocked`（消息只含命中类型，不含原文），不打上游；
+   脱敏处理异常 → 500 fail-closed，绝不转发原文
+9. adapter.Do(...)
+10. 回写（非流式聚合 / 流式透传转换）；`restore` 开启时先把响应文本与
+    工具调用参数中的占位符还原（流式跨 chunk）
+11. 记账（日志 + 日聚合 + 客户端密钥额度；日志含 §2.9 的 `privacy` 摘要）
 ```
 
 ### 3.3 请求/响应头

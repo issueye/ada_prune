@@ -39,6 +39,9 @@ func (s *uiState) settingsPage(c *gui.Context) {
 			// when something changed, the diff preview.
 			gui.Column(c).Grow(1).Gap(spM).Children(func() {
 				s.settingsSectionCard(c)
+				if s.settingsSection == "隐私脱敏" {
+					s.privacyDryRunCard(c)
+				}
 				s.settingsEffectCard(c)
 				s.settingsDiffCard(c)
 			})
@@ -58,7 +61,7 @@ type settingsSection struct {
 // only when the environment pins configuration keys.
 func (s *uiState) settingsSections() []settingsSection {
 	sections := []settingsSection{
-		{"服务", 4}, {"协议", 3}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 2},
+		{"服务", 4}, {"协议", 3}, {"隐私脱敏", 10}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 2},
 	}
 	if len(s.settings.EnvPinned) > 0 {
 		sections = append(sections, settingsSection{"环境", len(s.settings.EnvPinned)})
@@ -112,6 +115,8 @@ func (s *uiState) settingsSectionCard(c *gui.Context) {
 					s.fieldAllowAnonymous(c)
 				})
 				s.fieldBanner(c, "请求体上限与监听参数在进程启动时读取，保存后需重启网关。")
+			case "隐私脱敏":
+				s.privacySectionFields(c)
 			case "看门狗":
 				gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
 					s.fieldStreamIdle(c)
@@ -162,6 +167,8 @@ func (s *uiState) sectionSubtitle(section string) string {
 	switch section {
 	case "协议":
 		return "模型解析、请求体与匿名访问"
+	case "隐私脱敏":
+		return "发送给上游前在本机检测敏感内容"
 	case "看门狗":
 		return "上游空闲超时"
 	case "日志":
@@ -239,6 +246,12 @@ func (s *uiState) settingsEffectCard(c *gui.Context) {
 			{"默认模型", orDash(s.settings.DefaultModel), "立即生效"},
 			{"请求体上限", fmtInt(s.settings.MaxBodyMB) + " MB", "重启后生效"},
 			{"允许匿名", boolOnOff(s.settings.AllowAnonymous), "立即生效"},
+		}
+	case "隐私脱敏":
+		rows = []settingsEffectRow{
+			{"隐私脱敏", boolOnOff(s.settings.Privacy.Enabled), "立即生效"},
+			{"命中动作", privacyActionLabel(s.settings.Privacy.Action), "立即生效"},
+			{"响应还原", boolOnOff(s.settings.Privacy.Restore), "立即生效"},
 		}
 	case "看门狗":
 		rows = []settingsEffectRow{

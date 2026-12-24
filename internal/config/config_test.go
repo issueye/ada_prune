@@ -246,3 +246,45 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+func TestPrivacySettingsRoundTrip(t *testing.T) {
+	s := openTemp(t)
+	if got := s.Get().Privacy; got.Enabled || got.Action != "redact" || !got.Restore ||
+		!got.Kinds["email"] {
+		t.Fatalf("privacy defaults wrong: %+v", got)
+	}
+	_, err := s.Save(map[string]any{"privacy": map[string]any{
+		"enabled": true, "action": "block", "restore": false,
+		"kinds": map[string]any{"email": true, "phone": false},
+	}})
+	if err != nil {
+		t.Fatalf("Save privacy: %v", err)
+	}
+	got := s.Get().Privacy
+	if !got.Enabled || got.Action != "block" || got.Restore || got.Kinds["phone"] {
+		t.Fatalf("privacy after save: %+v", got)
+	}
+	// Reopen: the saved policy survives.
+	reopened, err := Open(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Get().Privacy.Action != "block" {
+		t.Fatalf("privacy after reopen: %+v", reopened.Get().Privacy)
+	}
+	// Invalid action and unknown kind are refused, not written.
+	if _, err := s.Save(map[string]any{"privacy": map[string]any{
+		"enabled": true, "action": "shred",
+	}}); err == nil {
+		t.Error("invalid privacy action saved")
+	}
+	if _, err := s.Save(map[string]any{"privacy": map[string]any{
+		"enabled": true, "action": "redact",
+		"kinds": map[string]any{"fingerprint": true},
+	}}); err == nil {
+		t.Error("unknown privacy kind saved")
+	}
+	if s.Get().Privacy.Action != "block" {
+		t.Errorf("refused save changed the policy: %+v", s.Get().Privacy)
+	}
+}

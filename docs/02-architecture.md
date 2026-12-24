@@ -171,7 +171,7 @@ func New(opts Options) (*App, error) {
 | `route_model_members` | `id, route_model_id, model_id, priority, weight, enabled` | `idx_route_model` |
 | `client_keys` | `id, name, key_hash, key_prefix, key_encrypted, enabled, allowed_models_json, allowed_ips, quota_tokens, quota_used, expires_at, last_used_at, remark` | `uk_key_hash`、`idx_enabled` |
 | `endpoints` | `id, name, path, inbound_protocol, target_type(model/route_model), target_id, auth_required, rate_per_min, timeout_ms, enabled, remark` | `uk_path` |
-| `requests` | `id, ts, endpoint, inbound_protocol, provider_id, provider_kind, model, client_key_id, credential_id, status_code, stream, duration_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, cost, finish_reason, error_type, client_disconnected` | `idx_ts`、`idx_provider`、`idx_model`、`idx_client_key` |
+| `requests` | `id, ts, endpoint, inbound_protocol, provider_id, provider_kind, model, client_key_id, credential_id, status_code, stream, duration_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, cost, finish_reason, error_type, client_disconnected, privacy_summary` | `idx_ts`、`idx_provider`、`idx_model`、`idx_client_key` |
 | `usage_daily` | `day, provider_id, model, client_key_id, requests, input_tokens, output_tokens, cached_tokens, cost` | `pk(day, provider_id, model, client_key_id)` |
 | `settings` | `key, value` | `pk_key`（运行时 KV：路由 pin 等） |
 | `provider_state` | `provider_id, key, value, updated_at` | `pk(provider_id,key)`（适配器私有状态，不污染主表） |
@@ -188,6 +188,8 @@ func New(opts Options) (*App, error) {
   `key_hash` 仍用于数据面校验；旧库升级后该列为 NULL，轮换一次即补齐；
   明文只经 `admin.Service.RevealClientKey` 出口，不提供 HTTP 路由；
 - `credentials.status`：`exhausted` 由额度策略写入（只有 `active` 参与路由）；
+- `requests.privacy_summary`：隐私脱敏审计摘要 JSON（`{action, hits{kind:count}}`），
+  旧库升级时以 `ALTER TABLE` 补列、默认空串；**只记类型与次数，绝不存原文或占位符映射**；
 - `settings` 里固定键 `route_pinned_credential_id` 存人工固定的凭据；
 - `usage_daily.day`：**服务器本地日历日**（`YYYY-MM-DD`），与 `admin.Overview`
   的「今日」（本地零点起）同一口径；`/admin/api/usage` 的 `from/to` 也按本地日解释。
