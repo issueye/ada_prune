@@ -25,6 +25,7 @@ func (s *uiState) settingsFields() map[string]string {
 		"allowAnonymous": strconv.FormatBool(s.allowAnonymous),
 		"logFile":        strings.TrimSpace(s.logFileText),
 		"privacy":        s.privacyFieldValue(),
+		"routing":        strconv.FormatBool(s.sessionAffinity) + "/" + strings.TrimSpace(s.sessionTTLText),
 	}
 }
 
@@ -51,7 +52,7 @@ func (s *uiState) changedSettings() []settingsChange {
 	}
 	fields := s.settingsFields()
 	order := []string{"host", "port", "keepAlive", "maxInflight", "defaultModel",
-		"maxBodyMB", "allowAnonymous", "privacy", "modelRefresh", "usageRefresh", "driftCheck",
+		"maxBodyMB", "allowAnonymous", "routing", "privacy", "modelRefresh", "usageRefresh", "driftCheck",
 		"idleSweep", "logLevel", "logRetention", "logFile"}
 	labels := map[string]string{
 		"host": "监听地址", "port": "端口", "keepAlive": "keep-alive（秒）",
@@ -59,7 +60,7 @@ func (s *uiState) changedSettings() []settingsChange {
 		"allowAnonymous": "允许匿名", "modelRefresh": "模型刷新间隔（秒）",
 		"usageRefresh": "账号用量刷新间隔（秒）", "driftCheck": "漂移检查间隔（秒）",
 		"idleSweep": "空闲窗清扫间隔（秒）", "logLevel": "日志级别", "logRetention": "日志保留天数",
-		"logFile": "日志文件", "privacy": "隐私脱敏",
+		"logFile": "日志文件", "privacy": "隐私脱敏", "routing": "会话粘性",
 	}
 	var out []settingsChange
 	for _, k := range order {
@@ -120,6 +121,11 @@ func (s *uiState) settingsFieldError(field string) string {
 		if err != nil || v < 1 || v > 3600 {
 			return "非流式空闲超时必须是 1–3600 的整数（秒）"
 		}
+	case "sessionTTL":
+		v, err := strconv.Atoi(text(s.sessionTTLText))
+		if err != nil || v < 1 || v > 1440 {
+			return "粘性 TTL 必须是 1–1440 的整数（分钟）"
+		}
 	case "retention":
 		v, err := strconv.Atoi(text(s.retentionText))
 		if err != nil || v < 1 {
@@ -163,6 +169,7 @@ func (s *uiState) saveSettings() {
 	streamIdle, _ := strconv.Atoi(strings.TrimSpace(s.streamIdleText))
 	nonStreamIdle, _ := strconv.Atoi(strings.TrimSpace(s.nonStreamIdleText))
 	retention, _ := strconv.Atoi(strings.TrimSpace(s.retentionText))
+	sessionTTL, _ := strconv.Atoi(strings.TrimSpace(s.sessionTTLText))
 	maxBody, _ := strconv.ParseInt(strings.TrimSpace(s.maxBodyText), 10, 64)
 	// A cleared interval field means "keep the loaded value": an accidental
 	// 0 would read as an instant loop, not as "off".
@@ -190,6 +197,10 @@ func (s *uiState) saveSettings() {
 		"accountUsageRefreshMs":     usageRefresh * 1000,
 		"driftCheckIntervalMs":      driftCheck * 1000,
 		"idleWindowSweepIntervalMs": idleSweep * 1000,
+		"routing": map[string]any{
+			"sessionAffinity":   s.sessionAffinity,
+			"sessionTtlMinutes": sessionTTL,
+		},
 		"privacy": map[string]any{
 			"enabled": s.privacyEnabled,
 			"action":  s.privacyAction,
@@ -237,7 +248,7 @@ func (s *uiState) secondsOrLoaded(text string, loadedMs int64) int64 {
 // the save error. The field banners keep pointing at their own fields.
 func (s *uiState) validateSettings() string {
 	for _, field := range []string{"host", "port", "maxInflight", "keepAlive",
-		"maxBodyMB", "streamIdle", "nonStreamIdle", "retention",
+		"maxBodyMB", "sessionTTL", "streamIdle", "nonStreamIdle", "retention",
 		"modelRefresh", "usageRefresh", "driftCheck", "idleSweep"} {
 		if msg := s.settingsFieldError(field); msg != "" {
 			return msg

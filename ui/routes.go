@@ -76,7 +76,7 @@ func (s *uiState) routeCard(c *gui.Context, index int, r store.RouteModel) {
 		panelBody(c, func() {
 			strategy := "优先级（主备）"
 			if r.Strategy == store.StrategyWeighted {
-				strategy = "加权"
+				strategy = "加权轮询"
 			}
 			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
 				gui.Text(c, fmt.Sprintf("%s · %d 个成员", strategy, len(r.Members))).
@@ -90,7 +90,7 @@ func (s *uiState) routeCard(c *gui.Context, index int, r store.RouteModel) {
 
 			gui.Column(c).FillWidth().Gap(3).Children(func() {
 				for _, member := range r.Members {
-					s.routeMemberRow(c, member)
+					s.routeMemberRow(c, r.Strategy, member)
 				}
 			})
 
@@ -104,11 +104,29 @@ func (s *uiState) routeCard(c *gui.Context, index int, r store.RouteModel) {
 	})
 }
 
-// routeMemberRow is one member of a route card.
-func (s *uiState) routeMemberRow(c *gui.Context, member store.RouteModelMember) {
+// routeMemberRow is one member of a route card. The tag reads the
+// number the strategy actually uses: priority under 主备， effective
+// weight (member × provider) under 加权轮询.
+func (s *uiState) routeMemberRow(c *gui.Context, strategy string, member store.RouteModelMember) {
 	t := c.Theme()
 	gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
-		outlineTag(c, fmt.Sprintf("P%d", member.Priority), t.TextMuted)
+		if strategy == store.StrategyWeighted {
+			weight := member.Weight
+			if weight <= 0 {
+				weight = 1
+			}
+			providerWeight := member.ProviderWeight
+			if providerWeight <= 0 {
+				providerWeight = 1
+			}
+			label := fmt.Sprintf("W%d", weight*providerWeight)
+			if providerWeight != 1 {
+				label = fmt.Sprintf("W%d×%d", weight, providerWeight)
+			}
+			outlineTag(c, label, t.TextMuted)
+		} else {
+			outlineTag(c, fmt.Sprintf("P%d", member.Priority), t.TextMuted)
+		}
 		gui.Text(c, member.ProviderName).FontSize(fsMicro).TextColor(t.TextMuted).
 			Width(88).SingleLine()
 		gui.Text(c, member.PublicName).FontSize(fsLabel).Grow(1).SingleLine().
@@ -165,20 +183,34 @@ func (s *uiState) routeDialog(c *gui.Context) {
 		gui.Row(c).FillWidth().Gap(spL).AlignItems(gui.Center).Children(func() {
 			label := "优先级（主备）"
 			if s.routeFormStrategy == store.StrategyWeighted {
-				label = "加权"
+				label = "加权轮询"
 			}
 			gui.Text(c, "策略").FontSize(fsLabel).TextColor(t.TextMuted)
-			gui.Text(c, label).FontSize(fsLabel).Bold()
+			strategySel := selectField(c, "策略", &label, []string{"优先级（主备）", "加权轮询"})
+			strategySel.Trigger.Width(168)
+			if label == "加权轮询" {
+				s.routeFormStrategy = store.StrategyWeighted
+			} else {
+				s.routeFormStrategy = store.StrategyPriority
+			}
 			enabled := s.routeFormEnabled
 			components.Switch(c, &enabled, "启用该路由模型")
 			s.routeFormEnabled = enabled
 		})
+		if s.routeFormStrategy == store.StrategyWeighted {
+			gui.Text(c, "按成员权重平滑轮询（确定性交错，不是随机）；有效权重 = 成员权重 × 供应商权重。不可用成员不参与本轮。").
+				FontSize(fsMicro).TextColor(t.TextMuted).LineHeight(1.4)
+		}
 
 		// The failover chain: the selected members in try order. The pill shows
 		// the derived priority, the arrows move a member, the cross removes it.
 		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
 			gui.Text(c, "成员顺序").FontSize(fsLabel).Bold()
-			hintIcon(c, "成员顺序", "越靠上越先尝试，失败自动切到下一个可用成员；优先级由位置自动派生")
+			if s.routeFormStrategy == store.StrategyWeighted {
+				hintIcon(c, "成员顺序", "加权轮询按权重分配；顺序只在同分时决胜，靠上优先")
+			} else {
+				hintIcon(c, "成员顺序", "越靠上越先尝试，失败自动切到下一个可用成员；优先级由位置自动派生")
+			}
 			tag(c, fmt.Sprintf("已选 %d", s.routeMemberCount()), accentInk(t), accentWash(t))
 			gui.Spacer(c)
 			if ghostButton(c, "清空").FontSize(fsMicro).Clicked() {
@@ -224,7 +256,7 @@ func (s *uiState) routeDialog(c *gui.Context) {
 					for _, m := range s.models {
 						draft := s.routeFormMembers[m.ID]
 						if draft == nil {
-							draft = &routeMemberDraft{Weight: 1, Enabled: true}
+							draft = &routeMemberDraft{Weight: 1, WeightText: "1", Enabled: true}
 							s.routeFormMembers[m.ID] = draft
 						}
 						s.routeMemberRowForm(c, m, draft)
@@ -261,11 +293,25 @@ func (s *uiState) routeChainRow(c *gui.Context, index int, modelID int64) {
 	}
 	gui.Row(c).Key(fmt.Sprintf("chain-%d", modelID)).FillWidth().Padding(2, 8).
 		Radius(5).Gap(spS).AlignItems(gui.Center).Background(t.SurfaceHover).Children(func() {
-		tag(c, fmt.Sprintf("P%d", len(s.routeFormOrder)-index), accentInk(t), accentWash(t))
+		if s.routeFormStrategy == store.StrategyWeighted {
+			tag(c, "权重", accentInk(t), accentWash(t))
+		} else {
+			tag(c, fmt.Sprintf("P%d", len(s.routeFormOrder)-index), accentInk(t), accentWash(t))
+		}
 		gui.Text(c, m.ProviderName).FontSize(fsMicro).TextColor(t.TextMuted).
 			Width(88).SingleLine()
 		gui.Text(c, m.PublicName).FontSize(fsBody).Grow(1).SingleLine().
 			Tooltip(m.PublicName)
+		if s.routeFormStrategy == store.StrategyWeighted {
+			if draft.WeightText == "" {
+				draft.WeightText = "1"
+			}
+			textField(c, &draft.WeightText).Width(56)
+			if providerWeight := s.providerWeightOf(m.ProviderID); providerWeight != 1 {
+				gui.Text(c, fmt.Sprintf("×供应商%d", providerWeight)).FontSize(fsMicro).
+					TextColor(t.TextMuted).SingleLine()
+			}
+		}
 		if !draft.Enabled {
 			statusBadge(c, t.Warning, "成员停用")
 		}
@@ -311,6 +357,20 @@ func (s *uiState) routeMemberRowForm(c *gui.Context, m admin.ModelView, draft *r
 			s.routeToggleMember(m.ID, draft.Selected)
 		}
 	})
+}
+
+// providerWeightOf reads a provider's weight multiplier for the form's
+// annotation; unknown or non-positive reads as 1, matching routing.
+func (s *uiState) providerWeightOf(providerID int64) int {
+	for _, p := range s.providers {
+		if p.ID == providerID {
+			if p.Weight <= 0 {
+				return 1
+			}
+			return p.Weight
+		}
+	}
+	return 1
 }
 
 // modelByID finds one catalogue model.

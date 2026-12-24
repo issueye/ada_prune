@@ -5,12 +5,20 @@ import (
 	"strings"
 )
 
-// InsertRequest appends one data-plane request row.
+// InsertRequest appends one data-plane request row and its attempt
+// detail in one transaction: a log row whose attempts half-wrote would
+// misdescribe the call it claims to explain.
 func (s *Store) InsertRequest(r RequestRecord) error {
 	if s.db == nil {
 		return errNoDatabase
 	}
-	_, err := s.db.Exec(`INSERT INTO requests
+	tx, err := s.db.Begin()
+	if err != nil {
+		return translateErr(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.Exec(`INSERT INTO requests
 		(ts, endpoint, inbound_protocol, provider_id, provider_kind, model, client_key_id, credential_id,
 		 status_code, stream, duration_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, cost,
 		 finish_reason, error_type, client_disconnected, privacy_summary)
@@ -18,7 +26,67 @@ func (s *Store) InsertRequest(r RequestRecord) error {
 		r.TS, r.Endpoint, r.InboundProtocol, r.ProviderID, r.ProviderKind, r.Model, r.ClientKeyID, r.CredentialID,
 		r.StatusCode, boolToInt(r.Stream), r.DurationMs, r.TTFTMs, r.InputTokens, r.OutputTokens, r.CachedTokens,
 		r.Cost, r.FinishReason, r.ErrorType, boolToInt(r.ClientDisconnected), r.PrivacySummary)
-	return translateErr(err)
+	if err != nil {
+		return translateErr(err)
+	}
+	requestID, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("store: request id: %w", err)
+	}
+	for _, attempt := range r.Attempts {
+		if _, err := tx.Exec(`INSERT INTO request_attempts
+			(request_id, seq, provider_id, provider_name, model, credential_id,
+			 outcome, error_type, status_code, duration_ms, sticky, rotated)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			requestID, attempt.Seq, attempt.ProviderID, attempt.ProviderName, attempt.Model,
+			attempt.CredentialID, attempt.Outcome, attempt.ErrorType, attempt.StatusCode,
+			attempt.DurationMs, attempt.Sticky, boolToInt(attempt.Rotated)); err != nil {
+			return translateErr(err)
+		}
+	}
+	return translateErr(tx.Commit())
+}
+
+// attachAttempts fills each row's attempt detail with one query for the
+// whole page, so listing logs stays two queries however wide the page.
+func (s *Store) attachAttempts(rows []RequestRow) error {
+	for i := range rows {
+		if rows[i].Attempts == nil {
+			rows[i].Attempts = []RequestAttempt{}
+		}
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	placeholders := make([]string, len(rows))
+	args := make([]any, len(rows))
+	index := make(map[int64]int, len(rows))
+	for i, row := range rows {
+		placeholders[i] = "?"
+		args[i] = row.ID
+		index[row.ID] = i
+	}
+	found, err := s.db.Query(`SELECT request_id, seq, provider_id, provider_name, model,
+			credential_id, outcome, error_type, status_code, duration_ms, sticky, rotated
+		FROM request_attempts WHERE request_id IN (`+strings.Join(placeholders, ",")+`)
+		ORDER BY request_id, seq`, args...)
+	if err != nil {
+		return translateErr(err)
+	}
+	defer func() { _ = found.Close() }()
+	for found.Next() {
+		var requestID int64
+		var attempt RequestAttempt
+		if err := found.Scan(&requestID, &attempt.Seq, &attempt.ProviderID, &attempt.ProviderName,
+			&attempt.Model, &attempt.CredentialID, &attempt.Outcome, &attempt.ErrorType,
+			&attempt.StatusCode, &attempt.DurationMs, &attempt.Sticky, &attempt.Rotated); err != nil {
+			return fmt.Errorf("store: scan attempt: %w", err)
+		}
+		if i, ok := index[requestID]; ok {
+			rows[i].Attempts = append(rows[i].Attempts, attempt)
+		}
+	}
+	return translateErr(found.Err())
 }
 
 // LogsFilter narrows a request log query. Zero values mean "no filter".
@@ -127,6 +195,9 @@ func (s *Store) ListRequests(f LogsFilter) (LogsPage, error) {
 	if err := rows.Err(); err != nil {
 		return LogsPage{}, translateErr(err)
 	}
+	if err := s.attachAttempts(out); err != nil {
+		return LogsPage{}, err
+	}
 	return LogsPage{Rows: out, Total: total, Limit: limit, Offset: f.Offset}, nil
 }
 
@@ -148,10 +219,15 @@ func (s *Store) GetRequest(id int64) (*RequestRow, error) {
 		return nil, translateErr(err)
 	}
 	r.derive()
-	return &r, nil
+	rows := []RequestRow{r}
+	if err := s.attachAttempts(rows); err != nil {
+		return nil, err
+	}
+	return &rows[0], nil
 }
 
 // CleanupRequests deletes rows older than retentionDays and returns the count.
+// Attempt detail goes with its request row via the foreign-key cascade.
 func (s *Store) CleanupRequests(retentionDays int) int64 {
 	if retentionDays < 1 {
 		retentionDays = 30

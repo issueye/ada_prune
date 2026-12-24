@@ -136,6 +136,9 @@ func (s *Service) routeMembers(inputs []RouteMemberInput) ([]store.RouteModelMem
 		if _, err := s.d.Store.GetModel(in.ModelID); err != nil {
 			return nil, translateStoreErr(err, "model")
 		}
+		if in.Weight > 10000 {
+			return nil, FieldError(400, "members", "member weight must not exceed 10000")
+		}
 		weight := in.Weight
 		if weight <= 0 {
 			weight = 1

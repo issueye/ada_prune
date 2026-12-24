@@ -238,7 +238,13 @@ func (s *uiState) fetch(page string) (fetched, error) {
 		if err != nil {
 			return f, err
 		}
-		f.lists = &lists{routeModels: routes, models: models}
+		// Provider weights multiply member weights under the weighted
+		// strategy; the form annotates the product, so it needs them.
+		providers, err := s.app.Admin.ListProviders(ctx)
+		if err != nil {
+			return f, err
+		}
+		f.lists = &lists{routeModels: routes, models: models, providers: providers}
 
 	case "/chat":
 		// The picker is the whole page's input: every provider and its model
@@ -324,6 +330,8 @@ func (s *uiState) apply(page string, f fetched) {
 		s.usageRefreshText = strconv.FormatInt(f.settings.AccountUsageRefreshMs/1000, 10)
 		s.driftCheckText = strconv.FormatInt(f.settings.DriftCheckIntervalMs/1000, 10)
 		s.idleSweepText = strconv.FormatInt(f.settings.IdleWindowSweepInterval/1000, 10)
+		s.sessionAffinity = f.settings.Routing.SessionAffinity
+		s.sessionTTLText = strconv.Itoa(f.settings.Routing.SessionTTLMinutes)
 		s.privacyEnabled = f.settings.Privacy.Enabled
 		s.privacyAction = f.settings.Privacy.Action
 		if s.privacyAction == "" {
@@ -411,6 +419,7 @@ func (s *uiState) apply(page string, f fetched) {
 		s.routeModels = f.lists.routeModels
 		s.models = f.lists.models
 		s.modelsAll = f.lists.models
+		s.providers = f.lists.providers
 	case "/chat":
 		s.providers = f.lists.providers
 		s.models = f.lists.models

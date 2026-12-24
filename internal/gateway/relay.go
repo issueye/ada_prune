@@ -128,6 +128,44 @@ type CallRequest struct {
 	// privacySummary is filled in by Call once redaction has run; record
 	// copies it into every Record this call files.
 	privacySummary string
+	// attempts collects the per-try detail invoke appends and the
+	// write-back paths amend; record copies it into the Record. A
+	// pointer, because CallRequest travels by value.
+	attempts *attemptLog
+}
+
+// attemptLog is one call's attempt detail under construction.
+type attemptLog struct {
+	attempts []Attempt
+	// finalStart is when the attempt that reached write-back began,
+	// so its duration can be measured to the end of the call.
+	finalStart time.Time
+}
+
+// append files one finished attempt, numbering it in sequence.
+func (l *attemptLog) append(attempt Attempt) {
+	attempt.Seq = len(l.attempts) + 1
+	l.attempts = append(l.attempts, attempt)
+}
+
+// amendFinal rewrites the last attempt's ending: a 2xx that later
+// truncates, errors in-band or loses its client did not succeed, and
+// the log must not claim it did.
+func (l *attemptLog) amendFinal(now time.Time, outcome, errorType string, status int) {
+	if len(l.attempts) == 0 {
+		return
+	}
+	last := &l.attempts[len(l.attempts)-1]
+	last.Outcome = outcome
+	if errorType != "" {
+		last.ErrorType = errorType
+	}
+	if status > 0 {
+		last.StatusCode = status
+	}
+	if !l.finalStart.IsZero() {
+		last.DurationMs = now.Sub(l.finalStart).Milliseconds()
+	}
 }
 
 // Call serves one request. Errors are written to the response; the return value
@@ -147,6 +185,19 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 		r.writeError(w, in.Inbound, InvalidRequest("", err.Error()))
 		return false
 	}
+	// The body's prompt_cache_key is a session clue too: clients that
+	// set it for prompt caching are exactly the ones affinity helps,
+	// and they rarely also send a session header.
+	if in.Session.PromptCacheKey == "" && req.Metadata != nil {
+		if key, ok := req.Metadata["prompt_cache_key"].(string); ok {
+			in.Session.PromptCacheKey = key
+		}
+	}
+	if in.Session.ClientKeyID == 0 {
+		in.Session.ClientKeyID = in.ClientKeyID
+	}
+	in.attempts = &attemptLog{}
+
 	modelName := in.ModelOverride
 	if modelName == "" {
 		modelName = req.Model
@@ -159,7 +210,7 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 		return false
 	}
 
-	route, err := r.router.Resolve(modelName)
+	route, err := r.router.Resolve(modelName, in.Session)
 	if err != nil {
 		r.writeError(w, in.Inbound, routeError(err, modelName))
 		return false
@@ -227,7 +278,7 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 	// Upstreams address models by their own name, not the gateway's public one.
 	req.Model = route.Model.UpstreamName
 
-	resp, credential, herr := r.invoke(ctx, route, req, in.Session, in.Timeout)
+	resp, credential, herr := r.invoke(ctx, route, req, in.Session, in.Timeout, in.attempts)
 	if herr != nil {
 		r.writeError(w, in.Inbound, herr)
 		r.record(in, route, credential, Record{
@@ -243,7 +294,7 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 	if req.Stream {
 		return r.stream(ctx, w, in, route, credential, resp, req, started, privacySession)
 	}
-	return r.buffered(w, in, route, credential, resp, req, started, privacySession)
+	return r.buffered(ctx, w, in, route, credential, resp, req, started, privacySession)
 }
 
 // effectiveTimeout merges the provider and endpoint timeouts. Both are caps, so
@@ -264,13 +315,35 @@ func effectiveTimeout(providerMs int, endpoint time.Duration) time.Duration {
 }
 
 // invoke sends the request, rotating credentials when the vendor says the account
-// is exhausted.
+// is exhausted. Rotation is quota-only: a throttle or a transport failure
+// ends the request (retrying could double-bill) and instead benches the
+// credential for later requests via the cooldown tracker. Every try is
+// filed into attempts; the try that reaches write-back is filed as a
+// provisional success the write-back path may still amend.
 func (r *Relay) invoke(ctx context.Context, route *Route, req *ir.ChatRequest,
-	session SessionHints, endpointTimeout time.Duration) (*http.Response, Credential, *ClientError) {
+	session SessionHints, endpointTimeout time.Duration, attempts *attemptLog) (*http.Response, Credential, *ClientError) {
 	quota, hasQuota := route.Adapter.(QuotaPolicy)
 	tried := map[int64]bool{}
 	var lastCredential Credential
 	timeout := effectiveTimeout(route.Provider.TimeoutMs, endpointTimeout)
+
+	file := func(credential Credential, outcome, errorType string, status int, began time.Time, rotated bool) {
+		if attempts == nil {
+			return
+		}
+		attempts.append(Attempt{
+			ProviderID:   route.Provider.ID,
+			ProviderName: route.Provider.Name,
+			Model:        route.Model.PublicName,
+			CredentialID: credential.ID,
+			Outcome:      outcome,
+			ErrorType:    errorType,
+			StatusCode:   status,
+			DurationMs:   r.now().Sub(began).Milliseconds(),
+			Sticky:       route.Sticky,
+			Rotated:      rotated,
+		})
+	}
 
 	for i := 0; i < len(route.Credentials); i++ {
 		credential := route.Credentials[i]
@@ -279,6 +352,7 @@ func (r *Relay) invoke(ctx context.Context, route *Route, req *ir.ChatRequest,
 		}
 		tried[credential.ID] = true
 		lastCredential = credential
+		began := r.now()
 
 		callCtx := ctx
 		var cancel context.CancelFunc
@@ -298,8 +372,13 @@ func (r *Relay) invoke(ctx context.Context, route *Route, req *ir.ChatRequest,
 				cancel()
 			}
 			if ctx.Err() != nil {
+				// The caller went away; that says nothing about the
+				// credential, so no cooldown strike.
+				file(credential, AttemptClientDisconnected, "", 0, began, false)
 				return nil, credential, NewClientError(http.StatusBadGateway, "request cancelled")
 			}
+			r.router.StrikeNetwork(credential.ID)
+			file(credential, AttemptNetworkError, "upstream_error", 0, began, false)
 			return nil, credential, &ClientError{
 				Status:     http.StatusBadGateway,
 				Type:       "upstream_error",
@@ -316,6 +395,10 @@ func (r *Relay) invoke(ctx context.Context, route *Route, req *ir.ChatRequest,
 				resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
 			}
 			r.router.Touch(credential.ID)
+			if attempts != nil {
+				attempts.finalStart = began
+			}
+			file(credential, AttemptSuccess, "", resp.StatusCode, began, false)
 			return resp, credential, nil
 		}
 
@@ -329,16 +412,28 @@ func (r *Relay) invoke(ctx context.Context, route *Route, req *ir.ChatRequest,
 		if hasQuota {
 			verdict = quota.Classify(resp.StatusCode, []byte(body))
 		}
-
-		rotate := hasQuota && quota.RotateOn(verdict.Kind)
-		if !rotate {
-			return nil, credential, MapUpstreamStatus(resp.StatusCode, []byte(body))
+		// A 429/529 the adapter did not classify is still a transient
+		// throttle for cooldown and attempt purposes. It never rotates:
+		// rotation stays the adapter's explicit quota call.
+		synthesized := false
+		if verdict.Kind == QuotaNone && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == 529) {
+			verdict = QuotaVerdict{Kind: QuotaRateLimit}
+			synthesized = true
 		}
 
-		r.applyQuotaVerdict(route, credential, verdict)
-
-		if i == len(route.Credentials)-1 {
-			return nil, credential, MapUpstreamStatus(resp.StatusCode, []byte(body))
+		rotate := hasQuota && !synthesized && quota.RotateOn(verdict.Kind)
+		rotated := rotate && i < len(route.Credentials)-1
+		outcome, errorType := attemptOutcome(verdict)
+		failure := MapUpstreamStatus(resp.StatusCode, []byte(body))
+		if errorType == "" {
+			errorType = failure.Type
+		}
+		file(credential, outcome, errorType, resp.StatusCode, began, rotated)
+		if verdict.Kind != QuotaNone {
+			r.applyQuotaVerdict(route, credential, verdict)
+		}
+		if !rotated {
+			return nil, credential, failure
 		}
 	}
 
@@ -346,12 +441,30 @@ func (r *Relay) invoke(ctx context.Context, route *Route, req *ir.ChatRequest,
 		"no upstream credential is currently available")
 }
 
+// attemptOutcome maps a quota verdict onto the attempt vocabulary. A
+// verdict-less refusal is a plain upstream error; its error type comes
+// from the mapped client error.
+func attemptOutcome(verdict QuotaVerdict) (outcome, errorType string) {
+	switch verdict.Kind {
+	case QuotaCredit:
+		return AttemptQuotaCredit, string(QuotaCredit)
+	case QuotaWindow:
+		return AttemptQuotaWindow, string(QuotaWindow)
+	case QuotaRateLimit:
+		return AttemptRateLimited, string(QuotaRateLimit)
+	default:
+		return AttemptUpstreamError, ""
+	}
+}
+
 // applyQuotaVerdict records what a quota verdict means for the credential:
 // credit exhaustion persists, a window block lives in memory until reset, and
-// a transient throttle records nothing. It is the single bookkeeping path for
-// every refusal shape — non-2xx in invoke, and error events decoded out of a
-// 2xx body in stream/buffered, where the current request can no longer rotate
-// but the next one must not pick the same dead credential.
+// a transient throttle benches the credential in the cooldown tracker. It is
+// the single bookkeeping path for every refusal shape — non-2xx in invoke,
+// and error events decoded out of a 2xx body in stream/buffered, where the
+// current request can no longer rotate but the next one must not pick the
+// same dead credential. The three mechanisms never double-count: a credit
+// or window verdict earns no cooldown strike on top of its own record.
 func (r *Relay) applyQuotaVerdict(route *Route, credential Credential, verdict QuotaVerdict) {
 	switch verdict.Kind {
 	case QuotaCredit:
@@ -369,15 +482,59 @@ func (r *Relay) applyQuotaVerdict(route *Route, credential Credential, verdict Q
 			"credentialId": credential.ID, "provider": route.Provider.Name,
 			"window": verdict.Window, "until": verdict.Until,
 		})
+	case QuotaRateLimit:
+		r.router.StrikeRateLimit(credential.ID)
+		r.log.Warn("Upstream rate limited; credential cooling down", map[string]any{
+			"credentialId": credential.ID, "provider": route.Provider.Name,
+		})
 	}
 }
 
 // applyQuotaError applies the verdict an adapter decoded out of a 2xx body,
-// when the error carries one.
-func (r *Relay) applyQuotaError(route *Route, credential Credential, err error) {
-	if verdict, ok := QuotaVerdictOf(err); ok {
+// when the error carries one, and returns the verdict plus the upstream
+// status it reported so the attempt log can name the real ending. A
+// verdict-less 429/529 still counts as a throttle, as in invoke.
+func (r *Relay) applyQuotaError(route *Route, credential Credential, err error) (QuotaVerdict, int) {
+	verdict, _ := QuotaVerdictOf(err)
+	status := 0
+	var upstreamErr *UpstreamError
+	if errors.As(err, &upstreamErr) {
+		status = upstreamErr.Status
+	}
+	if verdict.Kind == QuotaNone && (status == http.StatusTooManyRequests || status == 529) {
+		verdict = QuotaVerdict{Kind: QuotaRateLimit}
+	}
+	if verdict.Kind != QuotaNone {
 		r.applyQuotaVerdict(route, credential, verdict)
 	}
+	return verdict, status
+}
+
+// amendAttempt rewrites the final attempt's ending from a write-back
+// failure, naming the quota verdict when one decided it.
+func (r *Relay) amendAttempt(in CallRequest, verdict QuotaVerdict, upstreamStatus int,
+	outcome, errorType string, status int) {
+	if in.attempts == nil {
+		return
+	}
+	if verdict.Kind != QuotaNone {
+		outcome, errorType = attemptOutcome(verdict)
+		if upstreamStatus > 0 {
+			status = upstreamStatus
+		}
+	}
+	in.attempts.amendFinal(r.now(), outcome, errorType, status)
+}
+
+// succeedAttempt closes a call that served: the final attempt's
+// duration runs to now, the session binding is earned, and the
+// credential's cooldown strikes are forgiven.
+func (r *Relay) succeedAttempt(in CallRequest, route *Route, credential Credential) {
+	if in.attempts != nil {
+		in.attempts.amendFinal(r.now(), AttemptSuccess, "", 0)
+	}
+	r.router.BindSession(route, credential.ID)
+	r.router.ClearCooldown(credential.ID)
 }
 
 // cancelOnCloseBody ties a provider timeout to the response body's lifetime.
@@ -453,6 +610,7 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 	writeChunk := func(chunk *ir.StreamChunk) bool {
 		if err := streamEncoder.Write(chunk); err != nil {
 			// Writing to a gone client: stop reading upstream.
+			r.amendAttempt(in, QuotaVerdict{}, 0, AttemptClientDisconnected, "", 200)
 			r.record(in, route, credential, Record{
 				TS: started.UnixMilli(), StatusCode: 200, Stream: true, TTFTMs: ttft,
 				Usage: usage, FinishReason: finish, ClientDisconnected: true,
@@ -489,7 +647,12 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 	// fail reports why the stream stopped, in-band because the status line is
 	// already gone. It never writes the protocol's success terminator: a
 	// truncated or timed-out answer must not look complete.
-	fail := func(status int, failure *ClientError, errorType string) bool {
+	// An empty outcome means the caller already amended the attempt
+	// with a more specific ending (a quota verdict) than fail knows.
+	fail := func(status int, failure *ClientError, errorType, outcome string) bool {
+		if outcome != "" {
+			r.amendAttempt(in, QuotaVerdict{}, 0, outcome, errorType, status)
+		}
 		_ = writeInBandError(w, in.Inbound, failure)
 		streamEncoder.Abort()
 		if flusher, ok := w.(http.Flusher); ok {
@@ -506,6 +669,7 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 	for {
 		select {
 		case <-ctx.Done():
+			r.amendAttempt(in, QuotaVerdict{}, 0, AttemptClientDisconnected, "", 200)
 			r.record(in, route, credential, Record{
 				TS: started.UnixMilli(), StatusCode: 200, Stream: true, TTFTMs: ttft,
 				Usage: usage, FinishReason: finish, ClientDisconnected: true,
@@ -525,7 +689,7 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 				Type:       "upstream_error",
 				Message:    "upstream stream went idle",
 				RetryAfter: 10,
-			}, "stream_idle_timeout")
+			}, "stream_idle_timeout", AttemptNetworkError)
 
 		case result, ok := <-ticks:
 			if !ok {
@@ -539,10 +703,11 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 						"finish":   finish,
 						"output":   usage.CompletionTokens,
 					})
-					return fail(failure.Status, failure, "upstream_stream_error")
+					return fail(failure.Status, failure, "upstream_stream_error", AttemptUpstreamError)
 				}
 				if err := streamEncoder.Close(); err != nil {
 					// Writing to a gone client: stop reading upstream.
+					r.amendAttempt(in, QuotaVerdict{}, 0, AttemptClientDisconnected, "", 200)
 					r.record(in, route, credential, Record{
 						TS: started.UnixMilli(), StatusCode: 200, Stream: true, TTFTMs: ttft,
 						Usage: usage, FinishReason: finish, ClientDisconnected: true,
@@ -553,6 +718,7 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 				if flusher, ok := w.(http.Flusher); ok {
 					flusher.Flush()
 				}
+				r.succeedAttempt(in, route, credential)
 				r.record(in, route, credential, Record{
 					TS: started.UnixMilli(), StatusCode: http.StatusOK, Stream: true, TTFTMs: ttft,
 					Usage: usage, FinishReason: finish,
@@ -582,7 +748,7 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 						Type:       "upstream_error",
 						Message:    "upstream stream timed out",
 						RetryAfter: 10,
-					}, "upstream_stream_timeout")
+					}, "upstream_stream_timeout", AttemptNetworkError)
 				}
 				// Say why in the log: the in-band error reaches the one client
 				// already reading the stream, the log reaches the operator.
@@ -590,15 +756,16 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 				// exhausted): record it before failing, so the next request does
 				// not pick the same credential. This request cannot rotate —
 				// the stream headers are already gone.
-				r.applyQuotaError(route, credential, result.err)
+				verdict, upstreamStatus := r.applyQuotaError(route, credential, result.err)
 				r.log.Warn("Upstream stream error", map[string]any{
 					"provider": route.Provider.Name,
 					"model":    route.Model.PublicName,
 					"error":    result.err.Error(),
 				})
+				r.amendAttempt(in, verdict, upstreamStatus, AttemptUpstreamError, "upstream_stream_error", http.StatusBadGateway)
 				return fail(http.StatusBadGateway,
 					NewClientError(http.StatusBadGateway, result.err.Error()),
-					"upstream_stream_error")
+					"upstream_stream_error", "")
 			}
 
 			chunk := result.chunk
@@ -625,7 +792,7 @@ func (r *Relay) stream(ctx context.Context, w http.ResponseWriter, in CallReques
 						"model":    route.Model.PublicName,
 						"finish":   finish,
 					})
-					return fail(failure.Status, failure, "upstream_stream_error")
+					return fail(failure.Status, failure, "upstream_stream_error", AttemptUpstreamError)
 				}
 			}
 			if chunk.Kind == ir.ChunkDone {
@@ -746,11 +913,19 @@ func isTimeoutErr(err error) bool {
 }
 
 // buffered serves a non-streaming client from the upstream body.
-func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
+func (r *Relay) buffered(ctx context.Context, w http.ResponseWriter, in CallRequest, route *Route,
 	credential Credential, resp *http.Response, req *ir.ChatRequest, started time.Time,
 	privacySession *privacy.Session) bool {
 	limits := r.currentLimits()
 	raw, err := readBodyWithIdle(resp.Body, limits.MaxBodyBytes, limits.NonStreamIdle)
+	if err != nil && ctx.Err() != nil {
+		r.amendAttempt(in, QuotaVerdict{}, 0, AttemptClientDisconnected, "", 200)
+		r.record(in, route, credential, Record{
+			TS: started.UnixMilli(), StatusCode: 200, ClientDisconnected: true,
+			DurationMs: r.now().Sub(started).Milliseconds(),
+		})
+		return false
+	}
 	if errors.Is(err, errBodyIdle) || isTimeoutErr(err) {
 		failure := &ClientError{
 			Status:     http.StatusGatewayTimeout,
@@ -758,6 +933,8 @@ func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
 			Message:    "upstream response timed out",
 			RetryAfter: 10,
 		}
+		r.router.StrikeNetwork(credential.ID)
+		r.amendAttempt(in, QuotaVerdict{}, 0, AttemptNetworkError, "upstream_read_timeout", failure.Status)
 		r.writeError(w, in.Inbound, failure)
 		r.record(in, route, credential, Record{
 			TS: started.UnixMilli(), StatusCode: failure.Status, ErrorType: "upstream_read_timeout",
@@ -766,6 +943,8 @@ func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
 		return false
 	}
 	if err != nil {
+		r.router.StrikeNetwork(credential.ID)
+		r.amendAttempt(in, QuotaVerdict{}, 0, AttemptNetworkError, "upstream_read_error", http.StatusBadGateway)
 		r.writeError(w, in.Inbound, NewClientError(http.StatusBadGateway, "reading upstream response: "+err.Error()))
 		r.record(in, route, credential, Record{
 			TS: started.UnixMilli(), StatusCode: 502, ErrorType: "upstream_read_error",
@@ -780,8 +959,9 @@ func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
 	if err != nil {
 		// Same bookkeeping as the stream path: an error document inside a
 		// 2xx body can still mean the credential is exhausted.
-		r.applyQuotaError(route, credential, err)
+		verdict, upstreamStatus := r.applyQuotaError(route, credential, err)
 		failure := TruncatedStreamError(err.Error())
+		r.amendAttempt(in, verdict, upstreamStatus, AttemptUpstreamError, failure.Type, failure.Status)
 		r.writeError(w, in.Inbound, failure)
 		r.record(in, route, credential, Record{
 			TS: started.UnixMilli(), StatusCode: failure.Status, ErrorType: failure.Type,
@@ -807,6 +987,7 @@ func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
 			Message:    "upstream produced no output",
 			RetryAfter: 10,
 		}
+		r.amendAttempt(in, QuotaVerdict{}, 0, AttemptUpstreamError, failure.Type, failure.Status)
 		r.writeError(w, in.Inbound, failure)
 		r.record(in, route, credential, Record{
 			TS: started.UnixMilli(), StatusCode: failure.Status, ErrorType: failure.Type,
@@ -817,7 +998,12 @@ func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
 
 	body, err := outCodec.EncodeResponse(canonical)
 	if err != nil {
+		r.amendAttempt(in, QuotaVerdict{}, 0, AttemptUpstreamError, "upstream_error", http.StatusBadGateway)
 		r.writeError(w, in.Inbound, NewClientError(http.StatusBadGateway, "encoding response: "+err.Error()))
+		r.record(in, route, credential, Record{
+			TS: started.UnixMilli(), StatusCode: http.StatusBadGateway, ErrorType: "upstream_error",
+			DurationMs: r.now().Sub(started).Milliseconds(),
+		})
 		return false
 	}
 
@@ -829,6 +1015,7 @@ func (r *Relay) buffered(w http.ResponseWriter, in CallRequest, route *Route,
 	_, _ = w.Write(body)
 
 	cost := Cost(route.Model, canonical.Usage)
+	r.succeedAttempt(in, route, credential)
 	r.record(in, route, credential, Record{
 		TS: started.UnixMilli(), StatusCode: 200, Usage: canonical.Usage, Cost: cost,
 		FinishReason: canonical.FinishReason,
@@ -920,6 +1107,9 @@ func (r *Relay) record(in CallRequest, route *Route, credential Credential, rec 
 		rec.Model = route.Model.PublicName
 	}
 	rec.CredentialID = credential.ID
+	if in.attempts != nil && len(in.attempts.attempts) > 0 {
+		rec.Attempts = append([]Attempt(nil), in.attempts.attempts...)
+	}
 	if rec.TS == 0 {
 		rec.TS = r.now().UnixMilli()
 	}
@@ -957,11 +1147,16 @@ func routeError(err error, model string) *ClientError {
 			Code:    "model_not_found",
 		}
 	case errors.Is(err, ErrNoCredential):
+		retryAfter := 30
+		var noCredential *NoCredentialError
+		if errors.As(err, &noCredential) && noCredential.RetryAfter > 0 {
+			retryAfter = noCredential.RetryAfter
+		}
 		return &ClientError{
 			Status:     http.StatusTooManyRequests,
 			Type:       "rate_limit_error",
 			Message:    "no upstream credential is currently available",
-			RetryAfter: 30,
+			RetryAfter: retryAfter,
 		}
 	case errors.As(err, new(*AdapterError)):
 		return NewClientError(http.StatusInternalServerError, err.Error())

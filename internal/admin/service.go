@@ -59,6 +59,10 @@ type Deps struct {
 	Dirs      paths.Dirs
 	StartedAt int64
 	Inflight  func() int64
+	// Cooldowns snapshots credential id to cooldown end (Unix ms) for
+	// the credentials page. Nil means nothing is cooling, which is
+	// also what a service wired without a router reports.
+	Cooldowns func() map[int64]int64
 }
 
 // Service is the management layer.
@@ -528,6 +532,7 @@ type SettingsView struct {
 	DriftCheckIntervalMs    int64                  `json:"driftCheckIntervalMs"`
 	IdleWindowSweepInterval int64                  `json:"idleWindowSweepIntervalMs"`
 	Privacy                 config.PrivacySettings `json:"privacy"`
+	Routing                 config.RoutingSettings `json:"routing"`
 	EnvPinned               []string               `json:"envPinned"`
 	DataDir                 string                 `json:"dataDir"`
 	ConfigPath              string                 `json:"configPath"`
@@ -554,6 +559,7 @@ func (s *Service) Settings(ctx context.Context) (SettingsView, error) {
 		DriftCheckIntervalMs:    c.DriftCheckIntervalMs,
 		IdleWindowSweepInterval: c.IdleWindowSweepInterval,
 		Privacy:                 c.Privacy,
+		Routing:                 c.Routing,
 		EnvPinned:               s.d.Cfg.PinnedKeys(),
 		DataDir:                 s.d.Dirs.Data,
 		ConfigPath:              s.d.Cfg.Path(),
@@ -574,6 +580,9 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (SaveS
 		return SaveSettingsResult{}, Errorf(400, "empty settings patch")
 	}
 	if err := validatePrivacyPatch(patch); err != nil {
+		return SaveSettingsResult{}, err
+	}
+	if err := validateRoutingPatch(patch); err != nil {
 		return SaveSettingsResult{}, err
 	}
 	res, err := s.d.Cfg.Save(patch)

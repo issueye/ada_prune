@@ -185,6 +185,23 @@ CREATE INDEX IF NOT EXISTS idx_requests_provider ON requests(provider_id);
 CREATE INDEX IF NOT EXISTS idx_requests_model ON requests(model);
 CREATE INDEX IF NOT EXISTS idx_requests_client_key ON requests(client_key_id);
 
+CREATE TABLE IF NOT EXISTS request_attempts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id    INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+  seq           INTEGER NOT NULL,
+  provider_id   INTEGER NOT NULL DEFAULT 0,
+  provider_name TEXT    NOT NULL DEFAULT '',
+  model         TEXT    NOT NULL DEFAULT '',
+  credential_id INTEGER NOT NULL DEFAULT 0,
+  outcome       TEXT    NOT NULL DEFAULT '',
+  error_type    TEXT    NOT NULL DEFAULT '',
+  status_code   INTEGER NOT NULL DEFAULT 0,
+  duration_ms   INTEGER NOT NULL DEFAULT 0,
+  sticky        TEXT    NOT NULL DEFAULT '',
+  rotated       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_request_attempts_request ON request_attempts(request_id);
+
 CREATE TABLE IF NOT EXISTS usage_daily (
   day           TEXT    NOT NULL,
   provider_id   INTEGER NOT NULL DEFAULT 0,

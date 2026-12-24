@@ -605,18 +605,20 @@ func TestInBandCreditErrorMarksCredentialExhausted(t *testing.T) {
 	}
 }
 
-// TestInBandWindowBlocksAndRateLimitDoesNot pins the other two verdicts on
+// TestInBandWindowBlocksAndRateLimitCools pins the other two verdicts on
 // the in-band path: a 429 carrying a rate window blocks the credential in
-// memory so the next request rotates, while a transient 429 marks nothing
-// and the same credential is retried.
-func TestInBandWindowBlocksAndRateLimitDoesNot(t *testing.T) {
+// memory so the next request rotates, and a transient 429 benches it in
+// the cooldown tracker (P25) so the next request also prefers the backup
+// — without either persisting as exhausted, and without the failing
+// request itself rotating.
+func TestInBandWindowBlocksAndRateLimitCools(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		reject func(*upstream, string)
-		rotate bool
+		cools  bool
 	}{
-		{"window blocks", (*upstream).rejectWindowInStream, true},
-		{"rate limit does not", (*upstream).rejectRateLimitInStream, false},
+		{"window blocks", (*upstream).rejectWindowInStream, false},
+		{"rate limit cools", (*upstream).rejectRateLimitInStream, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			up := newUpstream(t)
@@ -638,25 +640,34 @@ func TestInBandWindowBlocksAndRateLimitDoesNot(t *testing.T) {
 				!strings.Contains(string(body), "error") {
 				t.Fatalf("first request status = %d body = %s", resp.StatusCode, body)
 			}
-			// Neither verdict persists as exhausted: window is memory-only,
-			// rate limit marks nothing.
+			// Neither verdict persists as exhausted: both are memory-only.
+			// The rate-limit verdict additionally surfaces cooldownUntil
+			// on the credential row; the window verdict does not.
 			status, credentials := adminCall(t, s.server, http.MethodGet, "/admin/api/credentials?providerId=1", nil)
 			if status != http.StatusOK {
 				t.Fatalf("list credentials: %d", status)
 			}
+			cooling := 0
 			for _, raw := range credentials["rows"].([]any) {
-				if raw.(map[string]any)["status"] == "exhausted" {
+				row := raw.(map[string]any)
+				if row["status"] == "exhausted" {
 					t.Fatal("a 429 verdict must not persist as exhausted")
 				}
+				if _, ok := row["cooldownUntil"]; ok {
+					cooling++
+				}
+			}
+			if tc.cools && cooling != 1 {
+				t.Fatalf("cooling credentials = %d, want 1 with cooldownUntil", cooling)
+			}
+			if !tc.cools && cooling != 0 {
+				t.Fatalf("window verdict must not record a cooldown, cooling = %d", cooling)
 			}
 			postJSON(t, s, "/v1/chat/completions", reqBody)
 			secrets := up.callSecrets()
 			last := secrets[len(secrets)-1]
-			if tc.rotate && last != second {
-				t.Fatalf("window verdict: second request used %v, want backup last", secrets)
-			}
-			if !tc.rotate && last != main {
-				t.Fatalf("rate limit verdict: second request used %v, want main retried", secrets)
+			if last != second {
+				t.Fatalf("%s: second request used %v, want backup last", tc.name, secrets)
 			}
 		})
 	}

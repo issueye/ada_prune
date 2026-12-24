@@ -288,3 +288,45 @@ func TestPrivacySettingsRoundTrip(t *testing.T) {
 		t.Errorf("refused save changed the policy: %+v", s.Get().Privacy)
 	}
 }
+
+// TestRoutingSettingsRoundTrip: affinity defaults on with a one-hour
+// TTL, a partial patch keeps the other field, and a bad TTL is refused.
+func TestRoutingSettingsRoundTrip(t *testing.T) {
+	s := openTemp(t)
+	if got := s.Get().Routing; !got.SessionAffinity || got.SessionTTLMinutes != 60 {
+		t.Fatalf("routing defaults wrong: %+v", got)
+	}
+	if _, err := s.Save(map[string]any{"routing": map[string]any{
+		"sessionTtlMinutes": 15,
+	}}); err != nil {
+		t.Fatalf("Save routing TTL: %v", err)
+	}
+	if got := s.Get().Routing; !got.SessionAffinity || got.SessionTTLMinutes != 15 {
+		t.Fatalf("partial patch reset affinity: %+v", got)
+	}
+	if _, err := s.Save(map[string]any{"routing": map[string]any{
+		"sessionAffinity": false,
+	}}); err != nil {
+		t.Fatalf("Save routing toggle: %v", err)
+	}
+	if got := s.Get().Routing; got.SessionAffinity || got.SessionTTLMinutes != 15 {
+		t.Fatalf("partial patch reset TTL: %+v", got)
+	}
+	reopened, err := Open(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Get().Routing; got.SessionAffinity || got.SessionTTLMinutes != 15 {
+		t.Fatalf("routing after reopen: %+v", got)
+	}
+	for _, bad := range []int{0, -5, 1441} {
+		if _, err := s.Save(map[string]any{"routing": map[string]any{
+			"sessionTtlMinutes": bad,
+		}}); err == nil {
+			t.Errorf("TTL %d saved", bad)
+		}
+	}
+	if got := s.Get().Routing; got.SessionTTLMinutes != 15 {
+		t.Errorf("refused save changed routing: %+v", got)
+	}
+}

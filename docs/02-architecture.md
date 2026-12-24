@@ -99,7 +99,9 @@ adapter.Do → 200 NDJSON
 ```
 
 > 每枚凭据每笔请求最多一次；`window` 类型只做内存标记（到期自动恢复），
-> `rate_limit` 类型**不轮转**，原样返回给下游。
+> `rate_limit` 类型**不轮转**，原样返回给下游，但给该凭据记短冷却
+> （P25，指数退避 30s 起、5 分钟封顶），后续请求在有其他可用凭据时
+> 跳过它；连续网络错误同理。非额度错误永不在请求内重试/跨成员切换。
 
 ## 4. 配置
 
@@ -122,6 +124,9 @@ adapter.Do → 200 NDJSON
   "nonStreamIdleMs": 90000,
   "maxInflight": 0,                // 0 = 不限
   "keepAliveTimeoutMs": 65000,
+
+  "routing": { "sessionAffinity": true, "sessionTtlMinutes": 60 },
+                                        // P25 会话粘性：默认开，TTL 分钟
 
   "modelRefreshIntervalMs": 300000,     // 仅对实现 ModelDiscovery 的适配器
   "accountUsageRefreshMs": 300000,      // 仅对实现 AccountUsage 的适配器
@@ -172,6 +177,7 @@ func New(opts Options) (*App, error) {
 | `client_keys` | `id, name, key_hash, key_prefix, key_encrypted, enabled, allowed_models_json, allowed_ips, quota_tokens, quota_used, expires_at, last_used_at, remark` | `uk_key_hash`、`idx_enabled` |
 | `endpoints` | `id, name, path, inbound_protocol, target_type(model/route_model), target_id, auth_required, rate_per_min, timeout_ms, enabled, remark` | `uk_path` |
 | `requests` | `id, ts, endpoint, inbound_protocol, provider_id, provider_kind, model, client_key_id, credential_id, status_code, stream, duration_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, cost, finish_reason, error_type, client_disconnected, privacy_summary` | `idx_ts`、`idx_provider`、`idx_model`、`idx_client_key` |
+| `request_attempts` | `id, request_id, seq, provider_id, provider_name, model, credential_id, outcome, error_type, status_code, duration_ms, sticky, rotated` | `idx_request`；`request_id` 外键级联删除 |
 | `usage_daily` | `day, provider_id, model, client_key_id, requests, input_tokens, output_tokens, cached_tokens, cost` | `pk(day, provider_id, model, client_key_id)` |
 | `settings` | `key, value` | `pk_key`（运行时 KV：路由 pin 等） |
 | `provider_state` | `provider_id, key, value, updated_at` | `pk(provider_id,key)`（适配器私有状态，不污染主表） |
@@ -190,6 +196,14 @@ func New(opts Options) (*App, error) {
 - `credentials.status`：`exhausted` 由额度策略写入（只有 `active` 参与路由）；
 - `requests.privacy_summary`：隐私脱敏审计摘要 JSON（`{action, hits{kind:count}}`），
   旧库升级时以 `ALTER TABLE` 补列、默认空串；**只记类型与次数，绝不存原文或占位符映射**；
+- `request_attempts`（P25）：每次上游尝试一行，与 `requests` 同事务写入；
+  只记供应商/模型/凭据 id、结果枚举、状态码、耗时与粘性标记，
+  **绝不存正文、错误原文与密钥**。旧库升级时以 `CREATE TABLE IF NOT EXISTS`
+  补表，旧日志 attempts 为空数组；日志保留清理经外键级联删 attempts；
+- `route_model_members.weight` 与 `providers.weight`（P25）：weighted 策略的
+  有效权重为两者乘积（`<=0` 按 1），平滑加权轮询在内存维护轮次状态；
+  priority 策略不读权重。会话粘性绑定与凭据冷却均为内存态（绑定键为
+  会话哈希、不存原始会话 ID），不落库；
 - `settings` 里固定键 `route_pinned_credential_id` 存人工固定的凭据；
 - `usage_daily.day`：**服务器本地日历日**（`YYYY-MM-DD`），与 `admin.Overview`
   的「今日」（本地零点起）同一口径；`/admin/api/usage` 的 `from/to` 也按本地日解释。
@@ -208,7 +222,9 @@ gateway/
 │   └── sse.go            通用 SSE 解析/写出
 ├── adapter.go        Adapter / Capabilities / FingerprintPolicy / QuotaPolicy / 可选能力
 ├── router.go         模型解析（public_name → model → provider）与凭据选择/轮转
-├── relay.go          编排：decode → route → encode → do → writeback → record
+├── affinity.go       会话粘性绑定表（哈希键、TTL、容量淘汰，P25）
+├── cooldown.go       凭据短冷却（限速/连续网络错误、指数退避，P25）
+├── relay.go          编排：decode → route → encode → do → writeback → record（含 attempts）
 ├── quota.go          通用额度判定（内存窗口 + 存储状态）
 ├── usage.go          usage 提取与回退估算、费用计算
 └── errors.go         上游错误 → 下游协议错误体

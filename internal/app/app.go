@@ -115,6 +115,15 @@ func New(opts Options) (*App, error) {
 	})
 
 	router := gateway.NewRouter(catalog{st: st}, registry)
+	// Affinity policy is read per call from the config snapshot, so the
+	// settings page toggle and TTL apply to the next request.
+	router.SetAffinitySource(func() gateway.AffinityPolicy {
+		routing := cfg.Get().Routing
+		return gateway.AffinityPolicy{
+			Enabled: routing.SessionAffinity,
+			TTL:     time.Duration(routing.SessionTTLMinutes) * time.Minute,
+		}
+	})
 	rec := newRecorder(st, log)
 	relay := gateway.NewRelay(router, rec, log, gateway.Limits{
 		MaxBodyBytes:  snap.MaxBodyMB << 20,
@@ -172,6 +181,7 @@ func New(opts Options) (*App, error) {
 			}
 			return srv.Inflight()
 		},
+		Cooldowns: router.Cooldowns().Snapshot,
 	})
 	srv = api.New(api.Options{
 		Cfg:          cfg,
@@ -326,6 +336,11 @@ func (a *App) startBackground(ctx context.Context) {
 				if freed := a.Router.Windows().Sweep(); freed > 0 {
 					a.Log.Info("Rate windows recovered", map[string]any{"credentials": freed})
 				}
+				// Cooldown strikes decay and session bindings expire on
+				// the same cadence; both tables are bounded anyway, the
+				// sweep just keeps the counts honest.
+				a.Router.Cooldowns().Sweep()
+				a.Router.SweepAffinity()
 				// Custom endpoint buckets are per client address; expired ones
 				// would otherwise accumulate for the life of the process.
 				a.Server.EndpointLimiter().Sweep()

@@ -103,6 +103,21 @@ func (r *recorder) write(rec gateway.Record) {
 		id := rec.ClientKeyID
 		row.ClientKeyID = &id
 	}
+	for _, attempt := range rec.Attempts {
+		row.Attempts = append(row.Attempts, store.RequestAttempt{
+			Seq:          attempt.Seq,
+			ProviderID:   attempt.ProviderID,
+			ProviderName: attempt.ProviderName,
+			Model:        attempt.Model,
+			CredentialID: attempt.CredentialID,
+			Outcome:      attempt.Outcome,
+			ErrorType:    attempt.ErrorType,
+			StatusCode:   attempt.StatusCode,
+			DurationMs:   attempt.DurationMs,
+			Sticky:       attempt.Sticky,
+			Rotated:      attempt.Rotated,
+		})
+	}
 
 	if err := r.st.InsertRequest(row); err != nil {
 		r.log.Warn("Cannot persist request record", map[string]any{"error": err.Error()})

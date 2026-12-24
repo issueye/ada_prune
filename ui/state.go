@@ -274,6 +274,9 @@ type uiState struct {
 	idleSweepText    string
 	// settingsSection is the left-hand category the settings page shows.
 	settingsSection string
+	// Routing form state (the 路由 settings section).
+	sessionAffinity bool
+	sessionTTLText  string
 	// Privacy redaction form state (the 隐私脱敏 settings section).
 	privacyEnabled bool
 	privacyAction  string
@@ -285,13 +288,14 @@ type uiState struct {
 	privacyDryRunPreview string
 }
 
-// routeMemberDraft is one model row of the route form. Weight is preserved
-// from an existing member because the desktop form does not edit it; the
-// chain order (routeFormOrder) decides the priority, so no number field exists.
+// routeMemberDraft is one model row of the route form. The chain order
+// (routeFormOrder) decides the priority; WeightText edits the member
+// weight the weighted strategy reads.
 type routeMemberDraft struct {
-	Selected bool
-	Weight   int
-	Enabled  bool
+	Selected   bool
+	Weight     int
+	WeightText string
+	Enabled    bool
 }
 
 // logPageSizeOptions are the page sizes the log pager offers, smallest first.

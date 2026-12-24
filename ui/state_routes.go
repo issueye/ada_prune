@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/learningdog1/ada_prune/internal/admin"
@@ -23,7 +24,7 @@ func (s *uiState) openRouteForm() {
 	s.routeFormSaving = false
 	s.routeFormMembers = make(map[int64]*routeMemberDraft, len(s.models))
 	for _, m := range s.models {
-		s.routeFormMembers[m.ID] = &routeMemberDraft{Weight: 1, Enabled: true}
+		s.routeFormMembers[m.ID] = &routeMemberDraft{Weight: 1, WeightText: "1", Enabled: true}
 	}
 	s.routeFormOrder = nil
 }
@@ -48,7 +49,7 @@ func (s *uiState) openEditRoute(index int) {
 	s.routeFormSaving = false
 	s.routeFormMembers = make(map[int64]*routeMemberDraft, len(s.models))
 	for _, m := range s.models {
-		s.routeFormMembers[m.ID] = &routeMemberDraft{Weight: 1, Enabled: true}
+		s.routeFormMembers[m.ID] = &routeMemberDraft{Weight: 1, WeightText: "1", Enabled: true}
 	}
 	s.routeFormOrder = nil
 	members := append([]store.RouteModelMember(nil), r.Members...)
@@ -65,6 +66,7 @@ func (s *uiState) openEditRoute(index int) {
 		}
 		draft.Selected = true
 		draft.Weight = member.Weight
+		draft.WeightText = strconv.Itoa(member.Weight)
 		draft.Enabled = member.Enabled
 		s.routeFormOrder = append(s.routeFormOrder, member.ModelID)
 	}
@@ -153,6 +155,10 @@ func (s *uiState) saveRouteForm() {
 		return
 	}
 
+	strategy := s.routeFormStrategy
+	if strategy == "" {
+		strategy = store.StrategyPriority
+	}
 	n := len(s.routeFormOrder)
 	members := make([]admin.RouteMemberInput, 0, n)
 	for i, id := range s.routeFormOrder {
@@ -161,6 +167,14 @@ func (s *uiState) saveRouteForm() {
 			continue
 		}
 		weight := draft.Weight
+		if strategy == store.StrategyWeighted {
+			parsed, err := strconv.Atoi(strings.TrimSpace(draft.WeightText))
+			if err != nil || parsed < 1 || parsed > 10000 {
+				s.routeFormError = "成员权重需是 1–10000 的整数"
+				return
+			}
+			weight = parsed
+		}
 		if weight <= 0 {
 			weight = 1
 		}
@@ -177,10 +191,6 @@ func (s *uiState) saveRouteForm() {
 		return
 	}
 
-	strategy := s.routeFormStrategy
-	if strategy == "" {
-		strategy = store.StrategyPriority
-	}
 	enabled := s.routeFormEnabled
 	in := admin.RouteModelInput{
 		Name:     name,

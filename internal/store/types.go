@@ -78,6 +78,10 @@ type Credential struct {
 	UpdatedAt  int64  `json:"updatedAt"`
 	// Pinned reports whether this credential is the routable pin.
 	Pinned bool `json:"pinned"`
+	// CooldownUntil is the Unix-millisecond end of the credential's
+	// short routing cooldown, present only while it is cooling. It is
+	// runtime state the admin layer fills in, never stored.
+	CooldownUntil *int64 `json:"cooldownUntil,omitempty"`
 }
 
 // Model is one callable model under a provider.
@@ -129,6 +133,18 @@ type RouteModelMember struct {
 	PublicName   string `json:"publicName,omitempty"`
 	ProviderName string `json:"providerName,omitempty"`
 	ProviderKind string `json:"providerKind,omitempty"`
+	// ProviderWeight is the member provider's weight: under the
+	// weighted strategy the effective weight is Weight times this.
+	ProviderWeight int `json:"providerWeight"`
+}
+
+// RouteCandidate is one enabled route-model member resolved for routing:
+// the model plus the membership's own priority and weight.
+type RouteCandidate struct {
+	Model    Model
+	MemberID int64
+	Priority int
+	Weight   int
 }
 
 // ClientKey is a key handed to a downstream tool. Only the hash is stored.
@@ -198,6 +214,26 @@ type RequestRecord struct {
 	// PrivacySummary is the JSON audit summary, empty when redaction was
 	// off or nothing matched.
 	PrivacySummary string
+	// Attempts is the per-upstream-try detail, written in the same
+	// transaction as the request row.
+	Attempts []RequestAttempt
+}
+
+// RequestAttempt is one upstream try of a request, as stored and as the
+// log API returns it. It carries ids, an outcome and a duration only:
+// never request or response content, error text, or any secret.
+type RequestAttempt struct {
+	Seq          int    `json:"seq"`
+	ProviderID   int64  `json:"providerId"`
+	ProviderName string `json:"providerName"`
+	Model        string `json:"model"`
+	CredentialID int64  `json:"credentialId"`
+	Outcome      string `json:"outcome"`
+	ErrorType    string `json:"errorType"`
+	StatusCode   int    `json:"statusCode"`
+	DurationMs   int64  `json:"durationMs"`
+	Sticky       string `json:"sticky"`
+	Rotated      bool   `json:"rotated"`
 }
 
 // RequestRow is one request log row as the API returns it.
@@ -229,7 +265,10 @@ type RequestRow struct {
 	ClientDisconnected bool    `json:"clientDisconnected"`
 	// Privacy is the redaction audit, present only when the request had
 	// hits. The raw column stays unexported.
-	Privacy        *PrivacySummary `json:"privacy,omitempty"`
+	Privacy *PrivacySummary `json:"privacy,omitempty"`
+	// Attempts is the per-try detail, empty for requests that never
+	// reached an upstream and for rows written before attempts existed.
+	Attempts       []RequestAttempt `json:"attempts"`
 	privacySummary string
 }
 

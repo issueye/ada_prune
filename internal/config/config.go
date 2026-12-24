@@ -65,6 +65,35 @@ type Snapshot struct {
 	// Privacy is the rule-based redaction policy (P24). It is opt-in:
 	// Enabled defaults to false so existing behaviour is unchanged.
 	Privacy PrivacySettings `json:"privacy"`
+
+	// Routing is the route-reliability policy (P25). Session affinity
+	// defaults on: it only speaks for calls carrying a session hint,
+	// so hint-less traffic is unchanged either way.
+	Routing RoutingSettings `json:"routing"`
+}
+
+// RoutingSettings is the session-affinity switch and lifetime.
+type RoutingSettings struct {
+	// SessionAffinity sticks a session to the route member and
+	// credential that last served it successfully.
+	SessionAffinity bool `json:"sessionAffinity"`
+	// SessionTTLMinutes is how long a binding lives without a
+	// successful renewal, 1..1440.
+	SessionTTLMinutes int `json:"sessionTtlMinutes"`
+}
+
+// DefaultRoutingSettings returns the shipped defaults: affinity on,
+// one-hour bindings.
+func DefaultRoutingSettings() RoutingSettings {
+	return RoutingSettings{SessionAffinity: true, SessionTTLMinutes: 60}
+}
+
+// ValidateRouting reports a routing policy that cannot be honoured.
+func ValidateRouting(r RoutingSettings) error {
+	if r.SessionTTLMinutes < 1 || r.SessionTTLMinutes > 1440 {
+		return fmt.Errorf("config: routing sessionTtlMinutes %d is out of range 1..1440", r.SessionTTLMinutes)
+	}
+	return nil
 }
 
 // PrivacySettings mirrors gateway/privacy.Policy in file form. The config
@@ -111,6 +140,7 @@ func Defaults() Snapshot {
 		DriftCheckIntervalMs:    86_400_000,
 		IdleWindowSweepInterval: 60_000,
 		Privacy:                 DefaultPrivacySettings(),
+		Routing:                 DefaultRoutingSettings(),
 	}
 }
 
@@ -270,6 +300,35 @@ func (s *Store) Save(patch map[string]any) (SaveResult, error) {
 		cleaned["privacy"] = normalised
 	}
 
+	if raw, ok := cleaned["routing"]; ok {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return result, fmt.Errorf("config: routing settings are not an object")
+		}
+		// A patch may carry one field; the other keeps its current
+		// value, so toggling affinity never resets the TTL.
+		var patch struct {
+			SessionAffinity   *bool `json:"sessionAffinity"`
+			SessionTTLMinutes *int  `json:"sessionTtlMinutes"`
+		}
+		if err := json.Unmarshal(encoded, &patch); err != nil {
+			return result, fmt.Errorf("config: routing settings are malformed")
+		}
+		routing := s.effective.Routing
+		if patch.SessionAffinity != nil {
+			routing.SessionAffinity = *patch.SessionAffinity
+		}
+		if patch.SessionTTLMinutes != nil {
+			routing.SessionTTLMinutes = *patch.SessionTTLMinutes
+		}
+		if err := ValidateRouting(routing); err != nil {
+			return result, err
+		}
+		var normalised map[string]any
+		_ = json.Unmarshal(mustJSON(routing), &normalised)
+		cleaned["routing"] = normalised
+	}
+
 	for k, v := range cleaned {
 		file[k] = v
 	}
@@ -375,6 +434,15 @@ func (s *Store) write(file map[string]any) error {
 // the typed result.
 func mergeFile(base Snapshot, file map[string]any) Snapshot {
 	merged := mergeMaps(snapshotMap(base), file)
+	// A hand-edited partial routing object inherits the missing fields
+	// from the defaults instead of zeroing the affinity switch.
+	if raw, ok := file["routing"].(map[string]any); ok {
+		routing := snapshotMap(base)["routing"].(map[string]any)
+		for k, v := range raw {
+			routing[k] = v
+		}
+		merged["routing"] = routing
+	}
 	out := base
 	raw, err := json.Marshal(merged)
 	if err != nil {
@@ -472,6 +540,9 @@ func ValidatePrivacy(p PrivacySettings) error {
 // Validate reports configuration that cannot work.
 func (s Snapshot) Validate() error {
 	if err := ValidatePrivacy(s.Privacy); err != nil {
+		return err
+	}
+	if err := ValidateRouting(s.Routing); err != nil {
 		return err
 	}
 	switch {

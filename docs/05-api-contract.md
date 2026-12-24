@@ -170,6 +170,11 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 供应商出参的 `accessMode` 与适配器目录同源（随 kind 派生、只读）；
 创建/更新 body **不接受**该字段，kind 不可变意味着分类也不可变。
 
+`weight` 是供应商级权重（P25 起真正生效）：只在 `weighted` 路由模型里作为
+成员权重的乘数（见 §2.6），不影响 `priority` 路由与普通模型。取值范围
+`0..10000`，`<=0` 按 1 计；桌面供应商表单不暴露该字段（经 API 设置时，
+路由模型卡片会标注乘数），避免与成员权重两处都能改、语义打架。
+
 `GET /providers/{id}/status` 返回适配器自定义结构（CC 示例）：
 
 ```json
@@ -222,8 +227,17 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 { "id": 1, "providerId": 1, "providerName": "Command Code 主号", "providerKind": "command_code",
   "name": "主号", "secret": "user_abc1…wxyz", "masked": true,
   "enabled": true, "status": "active", "priority": 0, "pinned": false,
+  "cooldownUntil": 1793500030000,
   "expiresAt": null, "lastUsedAt": 1793500000000, "createdAt": 1793500000000 }
 ```
+
+`cooldownUntil`（P25）仅在凭据处于短冷却时出现：Unix 毫秒的冷却结束时刻，
+内存态、不落库、重启即清。它与 `status=exhausted`（信用耗尽，落库、需人工
+重置）及额度窗口阻塞（适配器判定、内存态、到窗口重置）是三件不同的事：
+冷却由瞬时限速（429/529 类判定）或连续网络错误触发，指数退避 30 秒起、
+5 分钟封顶（细则见 §3.7）；冷却中的凭据在有其他可用凭据时被路由跳过，
+全部冷却时数据面返回 429（`Retry-After` 为最早冷却剩余秒数），不静默
+改用冷却中的凭据、也不降级成功。凭据页据此显示冷却剩余。
 
 批量导入结果：
 
@@ -300,19 +314,27 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 | DELETE | `/admin/api/route-models/{id}` | 删除 |
 
 ```json
-{ "id": 1, "name": "fast", "strategy": "priority", "enabled": true,
-  "members": [ { "id": 1, "routeModelId": 1, "modelId": 10, "priority": 1, "weight": 1,
+{ "id": 1, "name": "fast", "strategy": "weighted", "enabled": true,
+  "members": [ { "id": 1, "routeModelId": 1, "modelId": 10, "priority": 1, "weight": 3,
                  "enabled": true, "displayName": "DeepSeek V4 Flash",
                  "publicName": "OpenAI 主号/deepseek/deepseek-v4-flash",
-                 "providerName": "OpenAI 主号", "providerKind": "openai_compatible" } ] }
+                 "providerName": "OpenAI 主号", "providerKind": "openai_compatible",
+                 "providerWeight": 1 } ] }
 ```
 
 - `name` 是数据面对外 ID：客户端在 `model` 字段原样回传即可，无需知道成员模型。
   **不得与任何模型 `publicName` 相同**（数据面先解析普通模型，同名路由将不可达）；
   冲突返回 409，`field=name`。
-- `strategy=priority`：成员按 `priority` 降序、同序按 id 升序依次尝试，
-  取第一个有可用凭据的成员；某成员不可路由时自动跳到下一个。
-  `strategy=weighted` 为预留值，当前路由行为与 priority 相同。
+- `strategy=priority`：成员按 `priority` 降序、同序按成员 id 升序依次尝试，
+  取第一个有可用凭据的成员；某成员不可路由（供应商停用、无可用凭据、
+  凭据全部额度窗口阻塞或冷却中）时自动跳到下一个。`weight` 不参与。
+- `strategy=weighted`（P25 生效）：在**当前有可用凭据的成员**之间做平滑
+  加权轮询（确定性序列，同一可用集合与权重下分布严格按比例交错，不用
+  随机数）；成员有效权重 = `members[].weight × providerWeight`，两者
+  `<=0` 均按 1 计。成员权重写入时 `<=0` 归一为 1、上限 10000（超限 400）。
+  不可用成员不参与本轮轮询、也不消耗轮次；恢复后按原轮询状态继续。
+  平滑轮询同分时以 `priority` 降序、成员 id 升序决胜。会话粘性命中时
+  不推进轮询（见 §3.7）。
 - `members[].enabled=false` 的成员不参与路由；路由模型本身 `enabled=false`
   时整个 ID 不可用。
 - 成员可来自不同供应商；修改成员集合走 PUT（整体替换）。
@@ -372,12 +394,35 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
   "inputTokens": 1200, "outputTokens": 300, "cachedTokens": 800,
   "tokensPerSecond": 78.07, "cost": 0.0009, "estimated": false,
   "finishReason": "stop", "errorType": null, "clientDisconnected": false,
-  "privacy": { "action": "redact", "hits": { "email": 1, "common_secret": 2 } } }
+  "privacy": { "action": "redact", "hits": { "email": 1, "common_secret": 2 } },
+  "attempts": [
+    { "seq": 1, "providerId": 1, "providerName": "Command Code 主号",
+      "model": "deepseek/deepseek-v4-flash", "credentialId": 2,
+      "outcome": "quota_credit", "errorType": "credit", "statusCode": 402,
+      "durationMs": 312, "sticky": "", "rotated": true },
+    { "seq": 2, "providerId": 1, "providerName": "Command Code 主号",
+      "model": "deepseek/deepseek-v4-flash", "credentialId": 3,
+      "outcome": "success", "errorType": "", "statusCode": 200,
+      "durationMs": 4210, "sticky": "", "rotated": false }
+  ] }
 ```
 
 `privacy` 是隐私脱敏审计摘要（P24）：仅当该请求开启了脱敏且有命中时出现，
 `action` 为 `redact|block|warn`，`hits` 为每类命中次数。**绝不包含原文、
 占位符或映射关系**；未开启或零命中时该字段缺省。
+
+`attempts`（P25）是该请求每次上游尝试的明细，按 `seq` 升序；没有打到
+上游的请求（隐私拦截等）与 P25 之前的旧日志为空数组。每条含供应商
+（id + 名称快照）、对外模型名、凭据 id、结果、状态码与该次尝试耗时
+（末次尝试计到请求结束）。`outcome` 取值：`success`（成功）/
+`quota_credit`（信用耗尽）/ `quota_window`（额度窗口到顶）/
+`rate_limited`（瞬时限速 429/529 类）/ `network_error`（传输层失败或
+响应读取超时）/ `upstream_error`（其余上游失败，含流截断、零输出）/
+`client_disconnected`（客户端断开）。`errorType` 为额度判定种类或
+网关错误类型，可空。`rotated=true` 表示这次尝试触发了额度轮转、
+随后还有下一次尝试。`sticky` 为会话粘性标记：`hit`（命中既有绑定）/
+`reselected`（绑定目标不可用、已重选）/ 空（无会话线索、粘性关闭或
+尚无绑定）。**attempts 绝不包含请求/响应正文、错误消息原文与任何密钥。**
 
 `tokensPerSecond` 是该请求的生成速度（派生字段，不落库）：`ttftMs` 为首个
 输出 token（thinking / 文本 / 工具调用任一）到达时间。流式且
@@ -424,6 +469,21 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 - 保存后立即对新请求生效，无需重启。占位符映射只存在于单请求内存，
   不落盘、不进日志。
 
+设置对象另含 `routing` 子对象（P25 路由可靠性）：
+
+```json
+{
+  "routing": { "sessionAffinity": true, "sessionTtlMinutes": 60 }
+}
+```
+
+- `sessionAffinity` 默认 `true`：带会话线索的请求粘同一路由成员与凭据
+  （细则见 §3.7）；无会话线索的请求行为与关闭时完全一致。关闭后不再
+  新建/命中绑定（既有绑定自然过期，不再被读）。
+- `sessionTtlMinutes` 默认 60，范围 1..1440，非法补丁返回 400；
+  补丁可只给其中一个字段，另一个保留现值。
+- 保存后立即对新请求生效，无需重启。
+
 #### `POST /admin/api/privacy/dry-run`
 
 试运行：对一段文本做检测，返回命中类型计数与脱敏后预览。纯本地计算，
@@ -468,18 +528,22 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 3. 客户端密钥校验（见 §1.3）
 4. 读 body（限制 maxBodyMB，默认 100MB）
 5. 入站 codec.DecodeRequest → IR；提取/覆盖 model
-6. Router.Resolve(model) → {provider, credential, adapter, modelRef}
+6. Router.Resolve(model, 会话线索) → {provider, credential, adapter, modelRef}
    - 模型不存在/停用 → 404 not_found
-   - 供应商停用 / 无可用凭据 → 429 upstream_unavailable
+   - 供应商停用 / 无可用凭据（含全部冷却/窗口阻塞） → 429 upstream_unavailable
+   - 策略选择（priority / weighted 平滑轮询）与会话粘性见 §3.7
 7. 能力校验（stream/tools/vision × 适配器能力 × 模型能力）
 8. 隐私脱敏（开启时）：对 IR 的 system/messages 文本与工具结果文本做规则检测；
    不碰工具定义 schema 与 thinking/signature 等不透明字段。
    `block` 命中 → 400 `privacy_blocked`（消息只含命中类型，不含原文），不打上游；
    脱敏处理异常 → 500 fail-closed，绝不转发原文
-9. adapter.Do(...)
+9. adapter.Do(...)：仅额度判定（信用耗尽/窗口到顶）可轮转下一凭据；
+   非额度错误（限速、网络、5xx 等）**不在请求内重试或跨成员切换**，
+   但会按 §3.7 给凭据记冷却、影响后续请求的选号
 10. 回写（非流式聚合 / 流式透传转换）；`restore` 开启时先把响应文本与
     工具调用参数中的占位符还原（流式跨 chunk）
-11. 记账（日志 + 日聚合 + 客户端密钥额度；日志含 §2.9 的 `privacy` 摘要）
+11. 记账（日志 + attempts 明细 + 日聚合 + 客户端密钥额度；日志含
+    §2.9 的 `privacy` 摘要）；成功时建立/续期会话粘性绑定并清该凭据冷却
 ```
 
 ### 3.3 请求/响应头
@@ -487,7 +551,8 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 | 方向 | 头 | 说明 |
 | :--- | :--- | :--- |
 | 入 | `Authorization: Bearer sk-prune-*` | 客户端密钥（Anthropic 亦可 `x-api-key`） |
-| 入 | `x-session-id` / `x-claude-code-session-id` / `session_id` | 会话线索（透传适配器） |
+| 入 | `x-session-id` / `x-claude-code-session-id` / `session_id` | 会话线索（透传适配器 + 路由粘性，见 §3.7） |
+| 入 | 请求体 `prompt_cache_key`（或头 `x-prompt-cache-key`） | 会话线索兜底（无 session 头时用它粘性） |
 | 入 | `x-cmd-zdr: 1` | ZDR（CC 适配器识别） |
 | 入 | `X-Request-ID` | 可选，缺省生成 |
 | 出 | `X-Request-ID` / `X-Provider` / `X-Model` | 回填 |
@@ -535,6 +600,33 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 - `Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-cache`、`X-Accel-Buffering: no`；
 - 错误发生在**已开流之后**：在流内发一条错误帧后关闭，不再改 HTTP 状态；
 - 客户端断开：立即取消上游请求，日志记 `client_disconnected=true`。
+
+### 3.7 路由可靠性（P25）
+
+**会话粘性。** 会话键取 `x-session-id` / `x-claude-code-session-id` /
+`session_id` 头，缺失时取请求体 `prompt_cache_key`（或
+`x-prompt-cache-key` 头）。绑定表只存会话键的 SHA-256 哈希（按客户端
+密钥与所请求模型名分域），**不存原始会话 ID**；内存态、重启即清，
+容量上限 10000 条、超限淘汰最久未续期的绑定。TTL 默认 60 分钟
+（`routing.sessionTtlMinutes`），只有**成功**请求才建立/续期绑定。
+命中时粘同一路由成员与同一凭据（优先于 weighted/priority 与人工
+pin；额度轮转仍可在该成员内换凭据）。绑定目标不可用（成员/模型/
+供应商停用、凭据耗尽/停用/过期、额度窗口阻塞或冷却中）时按策略
+重选，attempt 标 `reselected`，重选成功后更新绑定；重选失败不改
+旧绑定。绑定过期视同无绑定。无会话线索或 `sessionAffinity=false`
+时行为与粘性引入前一致。普通模型同样粘凭据。
+
+**凭据冷却。** 触发：瞬时限速判定（`rate_limited`，含 429/529 类与
+适配器判定的 overloaded）立即冷却；传输层网络错误（连接/超时等，
+客户端断开不计）连续 3 次（其间无成功）起冷却。冷却时长指数退避
+30s → 60s → 120s → 240s → 封顶 300s；成功清零计数与冷却，30 分钟
+无新失败计数衰减清零。冷却只影响**后续**选号：当前请求不因此重试、
+不跨成员切换（红线不变）。信用耗尽与窗口阻塞不记冷却（不重复记账）。
+冷却为内存态；凭据行以 `cooldownUntil` 暴露（§2.4）。
+
+**attempt 记录。** 见 §2.9 `attempts`。额度轮转的每次尝试各记一条；
+流式/非流式在回写阶段失败时，末次 attempt 的结果按最终失败改写
+（含 2xx 体内错误事件的额度判定），不另造一条。
 
 ## 4. 事件流（控制面 SSE）
 

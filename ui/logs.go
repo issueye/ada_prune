@@ -334,6 +334,14 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 		s.infoRow(c, "端点", r.Endpoint)
 	})
 
+	if len(r.Attempts) > 0 {
+		gui.Divider(c)
+		sectionKicker(c, fmt.Sprintf("上游尝试 · %d", len(r.Attempts)))
+		for _, attempt := range r.Attempts {
+			s.attemptRow(c, attempt)
+		}
+	}
+
 	if r.Privacy != nil {
 		gui.Divider(c)
 		sectionKicker(c, "隐私脱敏")
@@ -385,6 +393,78 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 		Background(t.SurfaceHover).Children(func() {
 		gui.Text(c, "实时轮询会保留这一行的选中状态").FontSize(fsMicro).TextColor(t.TextMuted)
 	})
+}
+
+// attemptRow is one upstream try in the detail drawer: verdict first,
+// then where it was spent. Two lines at drawer width, so a long
+// provider or model name wraps instead of clipping the verdict.
+func (s *uiState) attemptRow(c *gui.Context, attempt store.RequestAttempt) {
+	t := c.Theme()
+	gui.Column(c).FillWidth().Gap(2).Padding(6, spS).Radius(6).
+		Background(t.SurfaceHover).Children(func() {
+		gui.Row(c).FillWidth().Gap(spXS).AlignItems(gui.Center).Wrap().Children(func() {
+			outlineTag(c, fmt.Sprintf("#%d", attempt.Seq), t.TextMuted)
+			statusBadge(c, attemptTone(t, attempt.Outcome), attemptOutcomeLabel(attempt.Outcome))
+			if attempt.StatusCode > 0 {
+				gui.Text(c, fmt.Sprintf("%d", attempt.StatusCode)).FontSize(fsMicro).
+					Font(monoFamily).TextColor(t.TextMuted)
+			}
+			gui.Text(c, fmtDuration(attempt.DurationMs)).FontSize(fsMicro).
+				Font(monoFamily).TextColor(t.TextMuted)
+			if attempt.Rotated {
+				infoChip(c, "额度轮转")
+			}
+			switch attempt.Sticky {
+			case "hit":
+				infoChip(c, "粘性命中")
+			case "reselected":
+				statusBadge(c, t.Warning, "粘性重选")
+			}
+		})
+		where := attempt.ProviderName
+		if where == "" {
+			where = fmt.Sprintf("供应商 #%d", attempt.ProviderID)
+		}
+		gui.Text(c, fmt.Sprintf("%s · %s · 凭据 #%d", where, attempt.Model, attempt.CredentialID)).
+			FontSize(fsMicro).TextColor(t.TextMuted).LineHeight(1.4)
+	})
+}
+
+// attemptOutcomeLabel names an attempt outcome for the drawer; unknown
+// outcomes keep their contract name.
+func attemptOutcomeLabel(outcome string) string {
+	switch outcome {
+	case "success":
+		return "成功"
+	case "quota_credit":
+		return "信用耗尽"
+	case "quota_window":
+		return "额度窗口"
+	case "rate_limited":
+		return "瞬时限速"
+	case "network_error":
+		return "网络错误"
+	case "client_disconnected":
+		return "客户端断开"
+	default:
+		return "上游失败"
+	}
+}
+
+// attemptTone colors an attempt verdict: success green, quota and
+// throttle amber (the credential, not the request shape, is the
+// problem), hard failures red, a disconnect neutral.
+func attemptTone(t *gui.Theme, outcome string) gui.Color {
+	switch outcome {
+	case "success":
+		return t.Success
+	case "quota_credit", "quota_window", "rate_limited":
+		return t.Warning
+	case "client_disconnected":
+		return t.TextMuted
+	default:
+		return t.Danger
+	}
 }
 
 // timelineRow is one proportional bar of the time line: a fixed 120-DIP track

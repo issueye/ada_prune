@@ -18,6 +18,9 @@ type catalog struct {
 //
 // A plain model resolves to itself; a route model resolves to its enabled
 // members in priority order, skipping members whose provider cannot serve.
+// Each member candidate carries the strategy and its effective weight
+// (member weight times provider weight, non-positive counting as 1), so
+// the router can run weighted selection without knowing the store.
 func (c catalog) Resolve(name string) ([]gateway.Candidate, error) {
 	if m, err := c.st.GetModelByPublicName(name); err == nil {
 		provider, providerErr := c.st.GetProvider(m.ProviderID)
@@ -39,20 +42,38 @@ func (c catalog) Resolve(name string) ([]gateway.Candidate, error) {
 		return nil, gateway.ErrModelNotFound
 	}
 	out := make([]gateway.Candidate, 0, len(members))
-	for _, m := range members {
-		provider, providerErr := c.st.GetProvider(m.ProviderID)
+	for _, member := range members {
+		provider, providerErr := c.st.GetProvider(member.Model.ProviderID)
 		if providerErr != nil || !provider.Enabled {
 			continue
 		}
 		out = append(out, gateway.Candidate{
-			Model:    modelRef(m),
-			Provider: providerConfig(*provider),
+			Model:        modelRef(member.Model),
+			Provider:     providerConfig(*provider),
+			RouteModelID: route.ID,
+			MemberID:     member.MemberID,
+			Strategy:     route.Strategy,
+			Priority:     member.Priority,
+			Weight:       effectiveWeight(member.Weight, provider.Weight),
 		})
 	}
 	if len(out) == 0 {
 		return nil, gateway.ErrRouteModelNotFound
 	}
 	return out, nil
+}
+
+// effectiveWeight is a member's weighted-strategy weight: member times
+// provider, each non-positive counting as 1 so a zero in either place
+// means "no opinion", never "never pick".
+func effectiveWeight(member, provider int) int {
+	if member <= 0 {
+		member = 1
+	}
+	if provider <= 0 {
+		provider = 1
+	}
+	return member * provider
 }
 
 // routeModelByName finds an enabled route model.

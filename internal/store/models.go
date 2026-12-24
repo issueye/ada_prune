@@ -282,7 +282,7 @@ func (s *Store) ListRouteModels() ([]RouteModel, error) {
 
 func (s *Store) listRouteMembers(routeModelID int64) ([]RouteModelMember, error) {
 	rows, err := s.db.Query(`SELECT rm.id, rm.route_model_id, rm.model_id, rm.priority, rm.weight, rm.enabled,
-			m.display_name, m.public_name, p.name, p.kind
+			m.display_name, m.public_name, p.name, p.kind, p.weight
 		FROM route_model_members rm
 		JOIN models m ON m.id = rm.model_id
 		JOIN providers p ON p.id = m.provider_id
@@ -297,7 +297,7 @@ func (s *Store) listRouteMembers(routeModelID int64) ([]RouteModelMember, error)
 	for rows.Next() {
 		var m RouteModelMember
 		if err := rows.Scan(&m.ID, &m.RouteModelID, &m.ModelID, &m.Priority, &m.Weight, &m.Enabled,
-			&m.DisplayName, &m.PublicName, &m.ProviderName, &m.ProviderKind); err != nil {
+			&m.DisplayName, &m.PublicName, &m.ProviderName, &m.ProviderKind, &m.ProviderWeight); err != nil {
 			return nil, fmt.Errorf("store: scan route member: %w", err)
 		}
 		out = append(out, m)
@@ -314,29 +314,35 @@ func (s *Store) DeleteRouteModel(id int64) error {
 	return requireAffected(res, ErrNotFound)
 }
 
-// ResolveRouteModelCandidates returns the enabled members of a route model as
-// full models, ordered by priority. Routing filters them further.
-func (s *Store) ResolveRouteModelCandidates(routeModelID int64) ([]Model, error) {
-	rows, err := s.db.Query(modelSelect+`
-		WHERE m.id IN (
-			SELECT model_id FROM route_model_members
-			WHERE route_model_id = ? AND enabled = 1 AND (SELECT enabled FROM models mm WHERE mm.id = model_id) = 1
-		)
-		ORDER BY (SELECT priority FROM route_model_members rm
-			WHERE rm.route_model_id = ? AND rm.model_id = m.id) DESC, m.id`,
-		routeModelID, routeModelID)
+// ResolveRouteModelCandidates returns the enabled members of a route
+// model as routing candidates, ordered by priority. Each candidate
+// carries its membership's priority and weight: the router needs both
+// to run the priority and weighted strategies, and the member id to
+// bind sessions and round-robin state to.
+func (s *Store) ResolveRouteModelCandidates(routeModelID int64) ([]RouteCandidate, error) {
+	rows, err := s.db.Query(`SELECT `+modelColumns+`, rm.id, rm.priority, rm.weight
+		FROM route_model_members rm
+		JOIN models m ON m.id = rm.model_id
+		JOIN providers p ON p.id = m.provider_id
+		WHERE rm.route_model_id = ? AND rm.enabled = 1 AND m.enabled = 1
+		ORDER BY rm.priority DESC, rm.id`, routeModelID)
 	if err != nil {
 		return nil, translateErr(err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	out := []Model{}
+	out := []RouteCandidate{}
 	for rows.Next() {
-		m, err := scanModel(rows)
-		if err != nil {
+		var candidate RouteCandidate
+		m := &candidate.Model
+		if err := rows.Scan(&m.ID, &m.ProviderID, &m.ProviderName, &m.ProviderKind, &m.DisplayName,
+			&m.PublicName, &m.UpstreamName, &m.UpstreamProtocol, &m.InputPrice, &m.OutputPrice,
+			&m.CachedInputPrice, &m.ContextWindow, &m.MaxTokens, &m.SupportsStream, &m.SupportsTools,
+			&m.SupportsVision, &m.Enabled, &m.Sort, &m.Remark, &m.CreatedAt, &m.UpdatedAt,
+			&candidate.MemberID, &candidate.Priority, &candidate.Weight); err != nil {
 			return nil, fmt.Errorf("store: scan route candidate: %w", err)
 		}
-		out = append(out, *m)
+		out = append(out, candidate)
 	}
 	return out, translateErr(rows.Err())
 }

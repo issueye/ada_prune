@@ -163,8 +163,8 @@ func (s *Service) providerFromInput(in ProviderInput, existing *store.Provider) 
 		p.Enabled = *in.Enabled
 	}
 	if in.Weight != nil {
-		if *in.Weight < 0 {
-			return store.Provider{}, FieldError(400, "weight", "weight must not be negative")
+		if *in.Weight < 0 || *in.Weight > 10000 {
+			return store.Provider{}, FieldError(400, "weight", "weight must be between 0 and 10000")
 		}
 		p.Weight = *in.Weight
 	}

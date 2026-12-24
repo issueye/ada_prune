@@ -37,7 +37,28 @@ func (s *Service) ListCredentials(ctx context.Context, providerID int64) ([]stor
 			return nil, translateStoreErr(err, "provider")
 		}
 	}
-	return s.d.Store.ListCredentials(providerID)
+	rows, err := s.d.Store.ListCredentials(providerID)
+	if err != nil {
+		return nil, err
+	}
+	s.attachCooldowns(rows)
+	return rows, nil
+}
+
+// attachCooldowns stamps the runtime cooldown end onto credential
+// rows. Cooldown is gateway memory, not stored state, so the store
+// rows arrive without it and the service — the one layer that can see
+// both — joins them here.
+func (s *Service) attachCooldowns(rows []store.Credential) {
+	if s.d.Cooldowns == nil {
+		return
+	}
+	cooling := s.d.Cooldowns()
+	for i := range rows {
+		if until, ok := cooling[rows[i].ID]; ok {
+			rows[i].CooldownUntil = &until
+		}
+	}
 }
 
 // GetCredential returns one credential with its mask and pin state.
@@ -423,7 +444,9 @@ func (s *Service) getCredential(id int64) (store.Credential, error) {
 	}
 	pinned, _ := s.d.Store.PinnedCredentialID()
 	row.Pinned = pinned == id && id > 0
-	return *row, nil
+	rows := []store.Credential{*row}
+	s.attachCooldowns(rows)
+	return rows[0], nil
 }
 
 func validateExpiry(expiresAt *int64) error {

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"time"
 
 	gui "github.com/egoist/mygo/ui"
 	"github.com/learningdog1/ada_prune/internal/admin"
@@ -32,13 +33,17 @@ func (s *uiState) credentialsPage(c *gui.Context) {
 			return
 		}
 
-		active, exhausted, pinned := 0, 0, 0
+		active, exhausted, pinned, cooling := 0, 0, 0, 0
 		for _, c0 := range rows {
 			if !c0.Enabled || c0.Status == store.CredentialDisabled {
 				continue
 			}
 			if c0.Status == store.CredentialExhausted {
 				exhausted++
+				continue
+			}
+			if cooldownRemaining(c0) > 0 {
+				cooling++
 				continue
 			}
 			active++
@@ -49,6 +54,7 @@ func (s *uiState) credentialsPage(c *gui.Context) {
 		kpiStrip(c, []kpiCell{
 			{Label: "凭据", Value: fmtInt(int64(len(rows))), Hint: "全部上游密钥"},
 			{Label: "可用", Value: fmtInt(int64(active)), Hint: "参与轮换"},
+			{Label: "冷却中", Value: fmtInt(int64(cooling)), Hint: "限速/网络错误后短暂跳过"},
 			{Label: "额度耗尽", Value: fmtInt(int64(exhausted)), Hint: "等待重置"},
 			{Label: "已固定", Value: fmtInt(int64(pinned)), Hint: "路由首选项"},
 		})
@@ -166,6 +172,9 @@ func (s *uiState) credentialDetail(c *gui.Context, entry store.Credential) {
 		panelBody(c, func() {
 			s.infoRow(c, "供应商", entry.ProviderName)
 			s.infoRow(c, "密钥", entry.SecretMask+"（明文只存在服务端）")
+			if remaining := cooldownRemaining(entry); remaining > 0 {
+				s.infoRow(c, "冷却", fmt.Sprintf("剩余 %s（期间路由优先其他凭据）", fmtCooldown(remaining)))
+			}
 			if entry.Priority != 0 {
 				s.infoRow(c, "优先级", fmt.Sprintf("%d", entry.Priority))
 			}
@@ -188,7 +197,11 @@ func credentialPill(c *gui.Context, entry store.Credential, selected bool) {
 	} else {
 		switch entry.Status {
 		case store.CredentialActive:
-			tone, text = t.Success, "可用"
+			if remaining := cooldownRemaining(entry); remaining > 0 {
+				tone, text = t.Warning, "冷却 "+fmtCooldown(remaining)
+			} else {
+				tone, text = t.Success, "可用"
+			}
 		case store.CredentialExhausted:
 			tone, text = t.Warning, "额度耗尽"
 		case store.CredentialDisabled:
@@ -197,6 +210,30 @@ func credentialPill(c *gui.Context, entry store.Credential, selected bool) {
 	}
 	fg, bg := pillTone(c, selected, tone)
 	pill(c, text, fg, bg)
+}
+
+// cooldownRemaining is how long a credential stays benched, 0 when it
+// is not cooling. The page polls, so the reading ages by at most one
+// poll interval.
+func cooldownRemaining(entry store.Credential) time.Duration {
+	if entry.CooldownUntil == nil {
+		return 0
+	}
+	remaining := time.Until(time.UnixMilli(*entry.CooldownUntil))
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
+}
+
+// fmtCooldown renders a cooldown remainder compactly: seconds under a
+// minute, then minutes and seconds.
+func fmtCooldown(d time.Duration) string {
+	seconds := int((d + time.Second - 1) / time.Second)
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+	return fmt.Sprintf("%dm%02ds", seconds/60, seconds%60)
 }
 
 // credentialCounts summarizes the pool for a caption.

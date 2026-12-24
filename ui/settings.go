@@ -61,7 +61,7 @@ type settingsSection struct {
 // only when the environment pins configuration keys.
 func (s *uiState) settingsSections() []settingsSection {
 	sections := []settingsSection{
-		{"服务", 4}, {"协议", 3}, {"隐私脱敏", 10}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 2},
+		{"服务", 4}, {"协议", 3}, {"路由", 2}, {"隐私脱敏", 10}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 2},
 	}
 	if len(s.settings.EnvPinned) > 0 {
 		sections = append(sections, settingsSection{"环境", len(s.settings.EnvPinned)})
@@ -115,6 +115,12 @@ func (s *uiState) settingsSectionCard(c *gui.Context) {
 					s.fieldAllowAnonymous(c)
 				})
 				s.fieldBanner(c, "请求体上限与监听参数在进程启动时读取，保存后需重启网关。")
+			case "路由":
+				gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
+					s.fieldSessionAffinity(c)
+					s.fieldSessionTTL(c)
+				})
+				s.fieldBanner(c, "粘性只对带会话线索（x-session-id 等或 prompt_cache_key）的请求生效；无线索请求不受影响。保存后立即生效。")
 			case "隐私脱敏":
 				s.privacySectionFields(c)
 			case "看门狗":
@@ -167,6 +173,8 @@ func (s *uiState) sectionSubtitle(section string) string {
 	switch section {
 	case "协议":
 		return "模型解析、请求体与匿名访问"
+	case "路由":
+		return "会话粘性与凭据冷却"
 	case "隐私脱敏":
 		return "发送给上游前在本机检测敏感内容"
 	case "看门狗":
@@ -246,6 +254,11 @@ func (s *uiState) settingsEffectCard(c *gui.Context) {
 			{"默认模型", orDash(s.settings.DefaultModel), "立即生效"},
 			{"请求体上限", fmtInt(s.settings.MaxBodyMB) + " MB", "重启后生效"},
 			{"允许匿名", boolOnOff(s.settings.AllowAnonymous), "立即生效"},
+		}
+	case "路由":
+		rows = []settingsEffectRow{
+			{"会话粘性", boolOnOff(s.settings.Routing.SessionAffinity), "立即生效"},
+			{"粘性 TTL", fmtInt(int64(s.settings.Routing.SessionTTLMinutes)) + " 分钟", "立即生效"},
 		}
 	case "隐私脱敏":
 		rows = []settingsEffectRow{
@@ -395,6 +408,24 @@ func (s *uiState) fieldAllowAnonymous(c *gui.Context) {
 		gui.Text(c, "仅建议回环调试时开启").FontSize(fsMicro).
 			TextColor(c.Theme().TextMuted)
 	})
+}
+
+func (s *uiState) fieldSessionAffinity(c *gui.Context) {
+	checked := s.sessionAffinity
+	gui.Column(c).FillWidth().Gap(spXS).Children(func() {
+		fieldLabel(c, "会话粘性", "同一会话粘同一路由成员与凭据，保住上游提示缓存；目标不可用时自动重选")
+		components.Switch(c, &checked, "会话粘性")
+		s.sessionAffinity = checked
+		gui.Text(c, "默认开启；关闭后按策略逐请求选号").FontSize(fsMicro).
+			TextColor(c.Theme().TextMuted)
+	})
+}
+
+func (s *uiState) fieldSessionTTL(c *gui.Context) {
+	err := s.settingsFieldError("sessionTTL")
+	settingsField(c, "粘性 TTL（分钟）", "成功请求续期；过期后重新选号。范围 1–1440", func() {
+		settingsInput(c, &s.sessionTTLText, err)
+	}, err)
 }
 
 func (s *uiState) fieldStreamIdle(c *gui.Context) {

@@ -245,6 +245,9 @@ func (s *uiState) providerDetailBody(c *gui.Context, p admin.ProviderView) {
 	}
 	s.infoRow(c, "网络代理", proxy)
 	s.infoRow(c, "自定义 Header", fmt.Sprintf("%d 项", len(p.ExtraHeaders)))
+	if p.Weight != 1 {
+		s.infoRow(c, "供应商权重", fmt.Sprintf("%d（weighted 路由中与成员权重相乘）", p.Weight))
+	}
 
 	gui.Divider(c)
 
