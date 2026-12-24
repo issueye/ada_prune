@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/learningdog1/ada_prune/internal/gateway/ir"
@@ -162,6 +164,7 @@ func (openAIResponsesCodec) DecodeRequest(body []byte) (*ir.ChatRequest, error) 
 		})
 	}
 	req.ToolChoice = decodeResponsesToolChoice(raw.ToolChoice)
+	repairToolCallHistory(req)
 	return req, nil
 }
 
@@ -524,7 +527,8 @@ func (openAIResponsesCodec) EncodeResponse(resp *ir.ChatResponse) ([]byte, error
 			}},
 		})
 	}
-	if text := textOf(resp.Blocks); text != "" || len(resp.ToolCalls) == 0 {
+	toolCalls := normalizeResponseToolCalls(resp.ToolCalls, "call_")
+	if text := textOf(resp.Blocks); text != "" || len(toolCalls) == 0 {
 		output = append(output, map[string]any{
 			"type":   "message",
 			"id":     "msg_" + randomSuffix(),
@@ -537,7 +541,7 @@ func (openAIResponsesCodec) EncodeResponse(resp *ir.ChatResponse) ([]byte, error
 			}},
 		})
 	}
-	for _, tc := range resp.ToolCalls {
+	for _, tc := range toolCalls {
 		output = append(output, map[string]any{
 			"type":      "function_call",
 			"id":        "fc_" + randomSuffix(),
@@ -743,7 +747,20 @@ func parseResponsesUsage(raw any) (*ir.Usage, bool) {
 
 // NewStreamEncoder implements Codec.
 func (openAIResponsesCodec) NewStreamEncoder(w io.Writer) StreamEncoder {
-	return &responsesStreamEncoder{writer: newSSEWriter(w), created: time.Now().Unix()}
+	return &responsesStreamEncoder{
+		writer:  newSSEWriter(w),
+		created: time.Now().Unix(),
+		tools:   newStreamToolTracker("call_"),
+		toolOut: map[*streamToolCall]*responsesToolItem{},
+	}
+}
+
+// responsesToolItem is one function_call output item on the wire.
+type responsesToolItem struct {
+	itemID      string
+	outputIndex int
+	call        *streamToolCall
+	done        bool
 }
 
 type responsesStreamEncoder struct {
@@ -753,10 +770,18 @@ type responsesStreamEncoder struct {
 	created  int64
 	seq      int
 	msgItem  bool
-	toolItem bool
+	msgID    string
+	msgIndex int
+	text     strings.Builder
 	usage    *ir.Usage
-	text     bool
 	closed   bool
+	// tools resolves upstream fragments onto wire calls with stable,
+	// non-empty, unique call ids; each call gets its own output item so
+	// parallel calls never merge into one.
+	tools     *streamToolTracker
+	toolOut   map[*streamToolCall]*responsesToolItem
+	toolItems []*responsesToolItem
+	nextIndex int
 }
 
 // Write implements StreamEncoder.
@@ -774,36 +799,18 @@ func (e *responsesStreamEncoder) Write(chunk *ir.StreamChunk) error {
 				return err
 			}
 		}
-		e.text = true
+		e.text.WriteString(chunk.Text)
 		return e.event("response.output_text.delta", map[string]any{
-			"delta": chunk.Text,
+			"item_id":      e.msgID,
+			"output_index": e.msgIndex,
+			"delta":        chunk.Text,
 		})
 	case ir.ChunkThinking:
 		return e.event("response.reasoning_summary_text.delta", map[string]any{
 			"delta": chunk.Text,
 		})
 	case ir.ChunkToolCall:
-		if !e.toolItem {
-			e.toolItem = true
-			if err := e.event("response.output_item.added", map[string]any{
-				"output_index": 1,
-				"item": map[string]any{
-					"type":    "function_call",
-					"id":      "fc_" + randomSuffix(),
-					"call_id": chunk.ToolCallID,
-					"name":    chunk.ToolName,
-				},
-			}); err != nil {
-				return err
-			}
-		}
-		delta := firstNonEmpty(chunk.ArgsDelta, chunk.ArgsComplete)
-		if delta == "" {
-			return nil
-		}
-		return e.event("response.function_call_arguments.delta", map[string]any{
-			"delta": delta,
-		})
+		return e.writeToolCall(chunk)
 	case ir.ChunkUsage:
 		e.usage = chunk.Usage
 		return nil
@@ -815,7 +822,66 @@ func (e *responsesStreamEncoder) Write(chunk *ir.StreamChunk) error {
 	return nil
 }
 
-// Close implements StreamEncoder.
+// writeToolCall emits one tool-call fragment on the call's own output item.
+// A call whose name has not arrived yet is buffered whole — an item opened
+// with an empty name or call id is what strict clients reject — and if the
+// name never comes the call is dropped with the stream rather than invented.
+func (e *responsesStreamEncoder) writeToolCall(chunk *ir.StreamChunk) error {
+	call, phantom := e.tools.resolve(chunk)
+	if phantom {
+		return nil
+	}
+	args := firstNonEmpty(chunk.ArgsDelta, chunk.ArgsComplete)
+	if call.name == "" {
+		call.pending = append(call.pending, args)
+		return nil
+	}
+	item, ok := e.toolOut[call]
+	if !ok {
+		item = &responsesToolItem{
+			itemID:      "fc_" + randomSuffix(),
+			outputIndex: e.nextIndex,
+			call:        call,
+		}
+		e.nextIndex++
+		e.toolOut[call] = item
+		e.toolItems = append(e.toolItems, item)
+		call.emitted = true
+		if err := e.event("response.output_item.added", map[string]any{
+			"output_index": item.outputIndex,
+			"item":         e.toolItemObject(item, "in_progress", ""),
+		}); err != nil {
+			return err
+		}
+		args = strings.Join(call.pending, "") + args
+		call.pending = nil
+	}
+	if args == "" {
+		return nil
+	}
+	return e.event("response.function_call_arguments.delta", map[string]any{
+		"item_id":      item.itemID,
+		"output_index": item.outputIndex,
+		"delta":        args,
+	})
+}
+
+func (e *responsesStreamEncoder) toolItemObject(item *responsesToolItem, status, args string) map[string]any {
+	if status == "completed" {
+		args = argumentsOrEmpty(args)
+	}
+	return map[string]any{
+		"type":      "function_call",
+		"id":        item.itemID,
+		"call_id":   item.call.wireID,
+		"name":      item.call.name,
+		"arguments": args,
+		"status":    status,
+	}
+}
+
+// Close implements StreamEncoder. It is idempotent: a Done chunk already wrote
+// the terminator.
 func (e *responsesStreamEncoder) Close() error {
 	if e.closed {
 		return nil
@@ -829,13 +895,48 @@ func (e *responsesStreamEncoder) Abort() {
 	e.closed = true
 }
 
+// complete closes every open item — message and each function call, with
+// its final arguments — then writes response.completed carrying the full
+// output, so a client that only reads the terminal event still sees every
+// call with the id it must answer.
 func (e *responsesStreamEncoder) complete() error {
 	if e.closed {
 		return nil
 	}
 	e.closed = true
-	if e.text || e.msgItem || e.toolItem {
-		if err := e.event("response.output_item.done", map[string]any{"output_index": 0}); err != nil {
+	if e.msgItem {
+		if err := e.event("response.output_item.done", map[string]any{
+			"output_index": e.msgIndex,
+			"item":         e.messageItemObject(),
+		}); err != nil {
+			return err
+		}
+	}
+	for _, item := range e.toolItems {
+		if item.done {
+			continue
+		}
+		item.done = true
+		if item.call.args == "" {
+			if err := e.event("response.function_call_arguments.delta", map[string]any{
+				"item_id":      item.itemID,
+				"output_index": item.outputIndex,
+				"delta":        "{}",
+			}); err != nil {
+				return err
+			}
+		}
+		if err := e.event("response.function_call_arguments.done", map[string]any{
+			"item_id":      item.itemID,
+			"output_index": item.outputIndex,
+			"arguments":    argumentsOrEmpty(item.call.args),
+		}); err != nil {
+			return err
+		}
+		if err := e.event("response.output_item.done", map[string]any{
+			"output_index": item.outputIndex,
+			"item":         e.toolItemObject(item, "completed", item.call.args),
+		}); err != nil {
 			return err
 		}
 	}
@@ -844,13 +945,30 @@ func (e *responsesStreamEncoder) complete() error {
 	})
 }
 
+func (e *responsesStreamEncoder) messageItemObject() map[string]any {
+	return map[string]any{
+		"type":   "message",
+		"id":     e.msgID,
+		"role":   "assistant",
+		"status": "completed",
+		"content": []any{map[string]any{
+			"type":        "output_text",
+			"text":        e.text.String(),
+			"annotations": []any{},
+		}},
+	}
+}
+
 func (e *responsesStreamEncoder) addMessageItem() error {
 	e.msgItem = true
+	e.msgID = "msg_" + randomSuffix()
+	e.msgIndex = e.nextIndex
+	e.nextIndex++
 	return e.event("response.output_item.added", map[string]any{
-		"output_index": 0,
+		"output_index": e.msgIndex,
 		"item": map[string]any{
 			"type":   "message",
-			"id":     "msg_" + randomSuffix(),
+			"id":     e.msgID,
 			"role":   "assistant",
 			"status": "in_progress",
 		},
@@ -864,6 +982,26 @@ func (e *responsesStreamEncoder) responseObject(status string, usage *ir.Usage) 
 		"created_at": e.created,
 		"status":     status,
 		"model":      e.model,
+	}
+	if status == "completed" {
+		type entry struct {
+			index int
+			item  map[string]any
+		}
+		entries := make([]entry, 0, len(e.toolItems)+1)
+		if e.msgItem {
+			entries = append(entries, entry{e.msgIndex, e.messageItemObject()})
+		}
+		for _, item := range e.toolItems {
+			entries = append(entries, entry{item.outputIndex,
+				e.toolItemObject(item, "completed", item.call.args)})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].index < entries[j].index })
+		output := make([]any, 0, len(entries))
+		for _, e := range entries {
+			output = append(output, e.item)
+		}
+		out["output"] = output
 	}
 	if usage != nil {
 		u := *usage

@@ -190,6 +190,7 @@ func (openAIChatCodec) DecodeRequest(body []byte) (*ir.ChatRequest, error) {
 		req.Tools = append(req.Tools, def)
 	}
 	req.ToolChoice = decodeChatToolChoice(raw.ToolChoice)
+	repairToolCallHistory(req)
 	return req, nil
 }
 
@@ -558,9 +559,16 @@ func (openAIChatCodec) EncodeResponse(resp *ir.ChatResponse) ([]byte, error) {
 	if thinking := thinkingText(resp.Blocks); thinking != "" {
 		message["reasoning_content"] = thinking
 	}
-	if len(resp.ToolCalls) > 0 {
-		calls := make([]map[string]any, 0, len(resp.ToolCalls))
-		for _, tc := range resp.ToolCalls {
+	toolCalls := normalizeResponseToolCalls(resp.ToolCalls, "call_")
+	finish := resp.FinishReason
+	if len(toolCalls) == 0 && finish == ir.FinishToolCalls {
+		// Every call was nameless and dropped; do not leave the client
+		// waiting for a call that will never come.
+		finish = ir.FinishStop
+	}
+	if len(toolCalls) > 0 {
+		calls := make([]map[string]any, 0, len(toolCalls))
+		for _, tc := range toolCalls {
 			calls = append(calls, map[string]any{
 				"id":   tc.ID,
 				"type": "function",
@@ -583,7 +591,7 @@ func (openAIChatCodec) EncodeResponse(resp *ir.ChatResponse) ([]byte, error) {
 		"choices": []any{map[string]any{
 			"index":         0,
 			"message":       message,
-			"finish_reason": openAIFinish(resp.FinishReason),
+			"finish_reason": openAIFinish(finish),
 		}},
 		"usage": map[string]any{
 			"prompt_tokens":     usage.PromptTokens,
@@ -731,11 +739,10 @@ func (d *chatStreamDecoder) Next() (*ir.StreamChunk, error) {
 // NewStreamEncoder implements Codec.
 func (openAIChatCodec) NewStreamEncoder(w io.Writer) StreamEncoder {
 	return &chatStreamEncoder{
-		writer:      newSSEWriter(w),
-		created:     time.Now().Unix(),
-		toolByIndex: map[int]int{},
-		toolByID:    map[string]int{},
-		toolSlots:   map[int]*chatToolSlot{},
+		writer:    newSSEWriter(w),
+		created:   time.Now().Unix(),
+		tools:     newStreamToolTracker("call_"),
+		toolIndex: map[*streamToolCall]int{},
 	}
 }
 
@@ -748,24 +755,13 @@ type chatStreamEncoder struct {
 	started  bool
 	finished bool
 	closed   bool
-	// toolIdx is the next wire index to hand out. Tool calls stream as many
-	// fragments that clients reassemble by the tool_calls array index, so the
-	// maps below give every fragment of one call the same slot: keyed by
-	// upstream call id when one is present, else by the chunk's tool-call
-	// index. Slots are allocated per call, never per chunk.
-	toolIdx     int
-	toolByIndex map[int]int
-	toolByID    map[string]int
-	// toolSlots remembers what each slot has emitted. An upstream that omits
-	// call ids and reuses one index for several complete calls would otherwise
-	// fold their arguments into a single client-visible call.
-	toolSlots map[int]*chatToolSlot
-}
-
-// chatToolSlot is the reassembly state of one wire tool call.
-type chatToolSlot struct {
-	name string
-	args string
+	// tools resolves upstream fragments onto wire calls with stable,
+	// non-empty, unique ids; clients reassemble fragments by the
+	// tool_calls array index, handed out in emission order so a buffered
+	// nameless call that gets dropped never leaves a gap.
+	tools     *streamToolTracker
+	toolIndex map[*streamToolCall]int
+	nextIndex int
 }
 
 // Write implements StreamEncoder.
@@ -781,34 +777,33 @@ func (e *chatStreamEncoder) Write(chunk *ir.StreamChunk) error {
 	case ir.ChunkThinking:
 		return e.emit(map[string]any{"reasoning_content": chunk.Text}, nil)
 	case ir.ChunkToolCall:
-		if chunk.ToolCallID == "" && chunk.ToolName == "" &&
-			chunk.ArgsDelta == "" && chunk.ArgsComplete == "" {
-			// A frame that names neither a call nor any arguments has nothing
-			// a client could reassemble; emitting it would open a phantom call.
-			return nil
-		}
-		index := e.toolSlotFor(chunk)
-		e.recordToolArgs(index, chunk)
-		call := map[string]any{
-			"index": index,
-			"type":  "function",
-			"function": map[string]any{
-				"arguments": firstNonEmpty(chunk.ArgsDelta, chunk.ArgsComplete),
-			},
-		}
-		if chunk.ToolCallID != "" {
-			call["id"] = chunk.ToolCallID
-		}
-		if chunk.ToolName != "" {
-			call["function"].(map[string]any)["name"] = chunk.ToolName
-		}
-		return e.emit(map[string]any{"tool_calls": []any{call}}, nil)
+		return e.writeToolCall(chunk)
 	case ir.ChunkUsage:
 		e.usage = chunk.Usage
 		return nil
 	case ir.ChunkFinish:
 		e.finished = true
-		return e.emit(map[string]any{}, strPtr(openAIFinish(chunk.FinishReason)))
+		// A call that never carried arguments still owes the client a
+		// parseable argument object.
+		for _, call := range e.tools.calls {
+			if call.emitted && call.args == "" {
+				if err := e.emit(map[string]any{"tool_calls": []any{map[string]any{
+					"index":    e.toolIndex[call],
+					"id":       call.wireID,
+					"type":     "function",
+					"function": map[string]any{"arguments": "{}"},
+				}}}, nil); err != nil {
+					return err
+				}
+			}
+		}
+		finish := chunk.FinishReason
+		if finish == ir.FinishToolCalls && e.tools.emittedCount() == 0 {
+			// Every call was nameless and buffered away; do not leave
+			// the client waiting for a call that will never come.
+			finish = ir.FinishStop
+		}
+		return e.emit(map[string]any{}, strPtr(openAIFinish(finish)))
 	case ir.ChunkDone:
 		if e.closed {
 			return nil
@@ -825,65 +820,43 @@ func (e *chatStreamEncoder) Write(chunk *ir.StreamChunk) error {
 	}
 }
 
-// toolSlotFor maps one IR tool-call chunk onto a stable wire index. A call id
-// the encoder has already seen continues that call; an unseen call id opens a
-// new slot even when it reuses an index another call claimed (decoders that
-// cannot tell parallel calls apart leave the index at zero). A fragment
-// without an id joins whichever call claimed its index, unless that call is
-// already complete and this frame starts another one.
-func (e *chatStreamEncoder) toolSlotFor(chunk *ir.StreamChunk) int {
-	if chunk.ToolCallID != "" {
-		if slot, ok := e.toolByID[chunk.ToolCallID]; ok {
-			return slot
+// writeToolCall emits one tool-call fragment. The wire id rides on every
+// frame, always the same for one call, so a client that records the id from
+// any frame can answer with it. A call whose name has not arrived yet is
+// buffered whole: opening it nameless would strand the client with a call
+// it cannot execute, and if the name never comes the call is dropped at the
+// finish instead of being invented.
+func (e *chatStreamEncoder) writeToolCall(chunk *ir.StreamChunk) error {
+	call, phantom := e.tools.resolve(chunk)
+	if phantom {
+		return nil
+	}
+	args := firstNonEmpty(chunk.ArgsDelta, chunk.ArgsComplete)
+	if call.name == "" {
+		call.pending = append(call.pending, args)
+		return nil
+	}
+	function := map[string]any{"arguments": args}
+	if !call.emitted {
+		call.emitted = true
+		function["name"] = call.name
+		if len(call.pending) > 0 {
+			function["arguments"] = strings.Join(call.pending, "") + args
+			call.pending = nil
 		}
-		slot := e.allocateToolSlot(chunk.Index)
-		e.toolByID[chunk.ToolCallID] = slot
-		return slot
 	}
-	if slot, ok := e.toolByIndex[chunk.Index]; ok && !e.startsNewToolCall(chunk, slot) {
-		return slot
+	index, ok := e.toolIndex[call]
+	if !ok {
+		index = e.nextIndex
+		e.nextIndex++
+		e.toolIndex[call] = index
 	}
-	return e.allocateToolSlot(chunk.Index)
-}
-
-// allocateToolSlot opens a call slot and makes it the owner of its upstream
-// index, so fragments that arrive without an id attach to the newest call.
-func (e *chatStreamEncoder) allocateToolSlot(index int) int {
-	slot := e.toolIdx
-	e.toolIdx++
-	e.toolByIndex[index] = slot
-	e.toolSlots[slot] = &chatToolSlot{}
-	return slot
-}
-
-// startsNewToolCall reports whether an id-less chunk opens another call even
-// though its index is already in use. Some upstreams send one complete call per
-// frame and omit or reuse ids; the previous call's arguments are then valid
-// JSON, while a continuation fragment of one call is not complete JSON on its
-// own. A repeated function name is the signal that another call starts.
-func (e *chatStreamEncoder) startsNewToolCall(chunk *ir.StreamChunk, slot int) bool {
-	state := e.toolSlots[slot]
-	if state == nil || state.name == "" {
-		return false
-	}
-	if chunk.ToolName == "" && chunk.ArgsComplete == "" {
-		// A plain argument fragment continues the call already in this slot.
-		return false
-	}
-	return json.Valid([]byte(state.args))
-}
-
-// recordToolArgs keeps the slot's reassembly state up to date.
-func (e *chatStreamEncoder) recordToolArgs(slot int, chunk *ir.StreamChunk) {
-	state := e.toolSlots[slot]
-	if state == nil {
-		state = &chatToolSlot{}
-		e.toolSlots[slot] = state
-	}
-	if chunk.ToolName != "" {
-		state.name = chunk.ToolName
-	}
-	state.args += firstNonEmpty(chunk.ArgsDelta, chunk.ArgsComplete)
+	return e.emit(map[string]any{"tool_calls": []any{map[string]any{
+		"index":    index,
+		"id":       call.wireID,
+		"type":     "function",
+		"function": function,
+	}}}, nil)
 }
 
 // Close implements StreamEncoder. It is idempotent: a Done chunk already wrote

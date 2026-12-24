@@ -548,7 +548,9 @@ func TestChatStreamParallelToolCallsKeepDistinctIndexes(t *testing.T) {
 	idByIndex := map[int]string{}
 	for _, d := range deltas {
 		if d.ID != "" {
-			if prev, seen := idByIndex[d.Index]; seen {
+			// The id rides on every frame now; it must never change
+			// within one index.
+			if prev, seen := idByIndex[d.Index]; seen && prev != d.ID {
 				t.Errorf("index %d carried ids %q and %q", d.Index, prev, d.ID)
 			}
 			idByIndex[d.Index] = d.ID

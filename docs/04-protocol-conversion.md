@@ -271,6 +271,13 @@ func ConvertResponse(up, down ir.Protocol, body []byte) ([]byte, error)
 
 - 工具名改写只在 **CC 适配器**内做（`bash_output→shell_output` 等），IR 里保留原名。
 - `parallel_tool_calls`：Chat 有、其它无 → 只在 IR `Metadata` 保留，转出时忽略并记 warning。
+- **工具调用 id 归一化**：下游靠 id 把 `tool/result` 与同轮 `tool/call` 配对，空 id 或
+  重复 id 会被严格的会话校验拒绝。响应侧（流式与非流式三协议）保证每个调用 id 非空、
+  同一响应内唯一、全程稳定：上游缺 id 时合成，真实 id 后到不换已发出的合成 id，重复
+  id 的后一个调用改名；无名调用不伪造工具名，缓冲到 name 到达，始终无名则丢弃并把
+  finish 从 `tool_calls` 改回 `stop`。请求侧在解码层修复已被空/重复 id 污染的历史：
+  调用补/改 id，结果按顺序配对到最早未配对的调用，无可配对的结果降级为普通文本保留
+  内容并记 warning；正常历史不动。
 
 ### 5.4 采样参数
 

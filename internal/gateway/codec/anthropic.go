@@ -3,6 +3,7 @@ package codec
 import (
 	"encoding/json"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/learningdog1/ada_prune/internal/gateway/ir"
@@ -152,6 +153,7 @@ func (anthropicCodec) DecodeRequest(body []byte) (*ir.ChatRequest, error) {
 			req.ToolChoice = &ir.ToolChoice{Mode: ir.ToolChoiceTool, Name: raw.ToolChoice.Name}
 		}
 	}
+	repairToolCallHistory(req)
 	return req, nil
 }
 
@@ -466,7 +468,12 @@ func (anthropicCodec) EncodeResponse(resp *ir.ChatResponse) ([]byte, error) {
 			})
 		}
 	}
-	for _, tc := range resp.ToolCalls {
+	toolCalls := normalizeResponseToolCalls(resp.ToolCalls, "toolu_")
+	finish := resp.FinishReason
+	if len(toolCalls) == 0 && finish == ir.FinishToolCalls {
+		finish = ir.FinishStop
+	}
+	for _, tc := range toolCalls {
 		content = append(content, map[string]any{
 			"type":  "tool_use",
 			"id":    tc.ID,
@@ -492,7 +499,7 @@ func (anthropicCodec) EncodeResponse(resp *ir.ChatResponse) ([]byte, error) {
 		"role":        "assistant",
 		"model":       resp.Model,
 		"content":     content,
-		"stop_reason": finishToStopReason(resp.FinishReason),
+		"stop_reason": finishToStopReason(finish),
 		"usage": map[string]any{
 			"input_tokens":                uncached,
 			"output_tokens":               usage.CompletionTokens,
@@ -669,6 +676,7 @@ func (anthropicCodec) NewStreamEncoder(w io.Writer) StreamEncoder {
 	return &anthropicStreamEncoder{
 		writer: newSSEWriter(w),
 		index:  -1,
+		tools:  newStreamToolTracker("toolu_"),
 	}
 }
 
@@ -682,6 +690,13 @@ type anthropicStreamEncoder struct {
 	currentKind string
 	usage       *ir.Usage
 	closed      bool
+	// tools resolves upstream fragments onto wire calls with stable,
+	// non-empty, unique ids. Blocks are sequential in this protocol, so
+	// openTool is the one call whose block is currently open; a second
+	// call arriving while the first is unfinished is buffered and emitted
+	// as its own block once the wire is free, never merged into the first.
+	tools    *streamToolTracker
+	openTool *streamToolCall
 }
 
 // Write implements StreamEncoder.
@@ -703,6 +718,9 @@ func (e *anthropicStreamEncoder) Write(chunk *ir.StreamChunk) error {
 			},
 		})
 	case ir.ChunkText:
+		if err := e.flushBufferedTools(); err != nil {
+			return err
+		}
 		if err := e.ensureBlock("text"); err != nil {
 			return err
 		}
@@ -712,6 +730,9 @@ func (e *anthropicStreamEncoder) Write(chunk *ir.StreamChunk) error {
 			"delta": map[string]any{"type": "text_delta", "text": chunk.Text},
 		})
 	case ir.ChunkThinking:
+		if err := e.flushBufferedTools(); err != nil {
+			return err
+		}
 		if err := e.ensureBlock("thinking"); err != nil {
 			return err
 		}
@@ -721,46 +742,29 @@ func (e *anthropicStreamEncoder) Write(chunk *ir.StreamChunk) error {
 			"delta": map[string]any{"type": "thinking_delta", "thinking": chunk.Text},
 		})
 	case ir.ChunkToolCall:
-		// Tool calls always get their own content block, even after text.
-		if e.currentKind != "tool" {
-			if err := e.closeBlock(); err != nil {
-				return err
-			}
-			e.index++
-			e.openBlock = true
-			e.currentKind = "tool"
-			if err := e.event("content_block_start", map[string]any{
-				"type":  "content_block_start",
-				"index": e.index,
-				"content_block": map[string]any{
-					"type":  "tool_use",
-					"id":    chunk.ToolCallID,
-					"name":  chunk.ToolName,
-					"input": map[string]any{},
-				},
-			}); err != nil {
-				return err
-			}
-		}
-		delta := firstNonEmpty(chunk.ArgsDelta, chunk.ArgsComplete)
-		if delta == "" {
-			return nil
-		}
-		return e.event("content_block_delta", map[string]any{
-			"type":  "content_block_delta",
-			"index": e.index,
-			"delta": map[string]any{"type": "input_json_delta", "partial_json": delta},
-		})
+		return e.writeToolCall(chunk)
 	case ir.ChunkUsage:
 		e.usage = chunk.Usage
 		return nil
 	case ir.ChunkFinish:
+		if err := e.flushBufferedTools(); err != nil {
+			return err
+		}
+		if e.openTool != nil && e.openTool.args == "" {
+			if err := e.toolDelta("{}"); err != nil {
+				return err
+			}
+		}
 		if err := e.closeBlock(); err != nil {
 			return err
 		}
+		finish := chunk.FinishReason
+		if finish == ir.FinishToolCalls && e.tools.emittedCount() == 0 {
+			finish = ir.FinishStop
+		}
 		payload := map[string]any{
 			"type":  "message_delta",
-			"delta": map[string]any{"stop_reason": finishToStopReason(chunk.FinishReason), "stop_sequence": nil},
+			"delta": map[string]any{"stop_reason": finishToStopReason(finish), "stop_sequence": nil},
 		}
 		if e.usage != nil {
 			usage := *e.usage
@@ -783,7 +787,103 @@ func (e *anthropicStreamEncoder) Write(chunk *ir.StreamChunk) error {
 	return nil
 }
 
-// Close implements StreamEncoder.
+// writeToolCall emits one tool-call fragment as its own content block. A
+// call whose name has not arrived yet is buffered whole — a block opened
+// with an empty name or id is exactly what strict clients reject — and a
+// call arriving while another call's block is open and unfinished is
+// buffered until the wire is free, so parallel calls stay separate blocks
+// with their arguments unmixed.
+func (e *anthropicStreamEncoder) writeToolCall(chunk *ir.StreamChunk) error {
+	call, phantom := e.tools.resolve(chunk)
+	if phantom {
+		return nil
+	}
+	args := firstNonEmpty(chunk.ArgsDelta, chunk.ArgsComplete)
+	if call.name == "" {
+		call.pending = append(call.pending, args)
+		return nil
+	}
+	if call == e.openTool {
+		return e.toolDelta(args)
+	}
+	if e.openTool != nil && !e.openTool.complete && !json.Valid([]byte(e.openTool.args)) {
+		call.pending = append(call.pending, args)
+		return nil
+	}
+	if call.emitted && len(call.pending) == 0 && args == "" {
+		return nil
+	}
+	return e.openToolBlock(call, args)
+}
+
+// openToolBlock closes whatever block is open, opens call's block with its
+// fixed wire id and name, and flushes any buffered argument fragments.
+func (e *anthropicStreamEncoder) openToolBlock(call *streamToolCall, args string) error {
+	if err := e.closeBlock(); err != nil {
+		return err
+	}
+	e.index++
+	e.openBlock = true
+	e.currentKind = "tool"
+	e.openTool = call
+	call.emitted = true
+	if err := e.event("content_block_start", map[string]any{
+		"type":  "content_block_start",
+		"index": e.index,
+		"content_block": map[string]any{
+			"type":  "tool_use",
+			"id":    call.wireID,
+			"name":  call.name,
+			"input": map[string]any{},
+		},
+	}); err != nil {
+		return err
+	}
+	delta := strings.Join(call.pending, "") + args
+	call.pending = nil
+	return e.toolDelta(delta)
+}
+
+func (e *anthropicStreamEncoder) toolDelta(delta string) error {
+	if delta == "" {
+		return nil
+	}
+	return e.event("content_block_delta", map[string]any{
+		"type":  "content_block_delta",
+		"index": e.index,
+		"delta": map[string]any{"type": "input_json_delta", "partial_json": delta},
+	})
+}
+
+// flushBufferedTools emits every named call that was buffered behind
+// another call's block, each as its own block in allocation order. Nameless
+// calls stay buffered and are dropped with the stream: inventing a tool
+// name would send the client after a tool that does not exist.
+func (e *anthropicStreamEncoder) flushBufferedTools() error {
+	for _, call := range e.tools.calls {
+		if call.name == "" || call == e.openTool {
+			continue
+		}
+		if call.emitted && len(call.pending) == 0 {
+			continue
+		}
+		if err := e.openToolBlock(call, ""); err != nil {
+			return err
+		}
+		if call.args == "" {
+			if err := e.toolDelta("{}"); err != nil {
+				return err
+			}
+		}
+		if err := e.closeBlock(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close implements StreamEncoder. It is idempotent: a Done chunk already wrote
+// the terminator.
 func (e *anthropicStreamEncoder) Close() error {
 	if e.closed {
 		return nil
@@ -802,9 +902,13 @@ func (e *anthropicStreamEncoder) stop() error {
 		return nil
 	}
 	e.closed = true
-	if !e.started {
-		// A stream that closed before starting still needs a valid terminator.
-		return e.event("message_stop", map[string]any{"type": "message_stop"})
+	if e.started {
+		if err := e.flushBufferedTools(); err != nil {
+			return err
+		}
+		if err := e.closeBlock(); err != nil {
+			return err
+		}
 	}
 	return e.event("message_stop", map[string]any{"type": "message_stop"})
 }
@@ -839,6 +943,7 @@ func (e *anthropicStreamEncoder) closeBlock() error {
 	}
 	e.openBlock = false
 	e.currentKind = ""
+	e.openTool = nil
 	return e.event("content_block_stop", map[string]any{
 		"type":  "content_block_stop",
 		"index": e.index,
