@@ -250,7 +250,9 @@ func (s *Session) RedactText(text string) string {
 		b.WriteString(text[pos:m.start])
 		b.WriteString(s.placeholderFor(m))
 		pos = m.end
-		s.hits[m.kind]++
+		if !m.noCount {
+			s.hits[m.kind]++
+		}
 	}
 	b.WriteString(text[pos:])
 	return b.String()
@@ -259,7 +261,9 @@ func (s *Session) RedactText(text string) string {
 // ScanText counts hits in text without changing it (warn and block).
 func (s *Session) ScanText(text string) {
 	for _, m := range detect(text, s.policy) {
-		s.hits[m.kind]++
+		if !m.noCount {
+			s.hits[m.kind]++
+		}
 	}
 }
 

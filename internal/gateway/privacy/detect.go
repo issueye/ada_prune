@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // match is one detected value: the span to replace, its kind, and how to
@@ -18,6 +19,10 @@ type match struct {
 	value       string
 	priority    int
 	placeholder func(hash string) string
+	// noCount marks a continuation span of one logical hit (the second
+	// and later segments of a path), so audit counts stay per hit, not
+	// per span.
+	noCount bool
 }
 
 // detect finds every enabled-kind hit in text, resolving overlaps by
@@ -374,12 +379,36 @@ func detectCards(text string) []match {
 var (
 	reWinUserPath = regexp.MustCompile(`[A-Za-z]:\\Users\\([^\\\s"']+)`)
 	reWinPath     = regexp.MustCompile(`[A-Za-z]:\\[^\s\\"'<>|]+(?:\\[^\s\\"'<>|]+)*`)
-	reUnixHome    = regexp.MustCompile(`/(?:home|Users)/([^/\s"']+)`)
+	// The JSON-escaped form ("E:\\codes\\...") is how paths appear inside
+	// tool-call arguments and replayed history; the separators stay
+	// untouched and only the segments are replaced, so the escaped shape
+	// survives redaction and restoration alike.
+	reWinPathEscaped = regexp.MustCompile(`[A-Za-z]:\\\\[^\s\\"'<>|]+(?:\\\\[^\s\\"'<>|]+)*`)
+	reUnixHome       = regexp.MustCompile(`/(?:home|Users)/([^/\s"']+)`)
 )
+
+// pathSegment is one component of a Windows path, as a span in the text.
+type pathSegment struct{ start, end int }
+
+// winPathSegments splits a matched Windows path into segment spans. sep is
+// the separator as it appears in the text: `\` plain, `\\` JSON-escaped.
+func winPathSegments(text string, loc []int, sep string) []pathSegment {
+	var segs []pathSegment
+	start := loc[0] + 2 + len(sep) // past "E:" and the first separator
+	for {
+		idx := strings.Index(text[start:loc[1]], sep)
+		if idx < 0 {
+			return append(segs, pathSegment{start, loc[1]})
+		}
+		segs = append(segs, pathSegment{start, start + idx})
+		start += idx + len(sep)
+	}
+}
 
 func detectPaths(text string) []match {
 	var out []match
 	userPlace := func(hash string) string { return "redacted-" + hash[:6] }
+	segPlace := func(hash string) string { return "redacted-" + hash }
 	skipUser := func(user string) bool {
 		return strings.HasPrefix(user, "redacted-") ||
 			user == "Public" || user == "Default" || user == "Default User"
@@ -404,29 +433,111 @@ func detectPaths(text string) []match {
 			priority: 55, placeholder: userPlace,
 		})
 	}
-	for _, loc := range reWinPath.FindAllStringIndex(text, -1) {
-		value := text[loc[0]:loc[1]]
-		// A drive letter glued to a word is not a path ("aC:\x"), and the
-		// Users form above already handles its own span more precisely.
-		if loc[0] > 0 {
-			prev := text[loc[0]-1]
-			if prev >= 'a' && prev <= 'z' || prev >= 'A' && prev <= 'Z' {
+
+	// A generic drive path is redacted segment by segment, preserving the
+	// drive, separators, depth and the final extension:
+	// E:\codes\app\main.go -> E:\redacted-<h>\redacted-<h>\redacted-<h>.go
+	// Collapsing the whole path into one opaque placeholder destroyed the
+	// structure a coding agent reasons with (which file, under which
+	// directory) and stalled it. Each segment placeholder maps back to
+	// that segment alone, so a whole path, a parent sub-path, or a
+	// relative join onto a placeholder directory all restore correctly.
+	// The same segment name maps to the same placeholder within a session
+	// (the mapping is keyed by value), wherever it appears.
+	emitPath := func(segs []pathSegment, escaped bool) {
+		// The escaped Users form gets the same treatment as the plain
+		// one: only the username segment is sensitive.
+		if escaped && len(segs) >= 2 && text[segs[0].start:segs[0].end] == "Users" {
+			user := text[segs[1].start:segs[1].end]
+			if !skipUser(user) {
+				out = append(out, match{
+					kind: KindLocalPath, start: segs[1].start, end: segs[1].end,
+					value: user, priority: 55, placeholder: userPlace,
+				})
+			}
+			return
+		}
+		counted := false
+		for i, seg := range segs {
+			start, end := seg.start, seg.end
+			if i == len(segs)-1 {
+				// Trailing sentence punctuation glued to the path is
+				// not part of the final segment.
+				for end > start {
+					r, size := utf8.DecodeLastRuneInString(text[start:end])
+					if !strings.ContainsRune(".,;:!?)]}`*。，；：！？）】》」』、”’", r) {
+						break
+					}
+					end -= size
+				}
+			}
+			if end <= start {
 				continue
 			}
+			value := text[start:end]
+			if value == "." || value == ".." || strings.ContainsAny(value, "*?") {
+				continue // navigation and globs stay usable as-is
+			}
+			stemStart, stemEnd := start, end
+			if value[0] == '.' && len(value) > 1 {
+				stemStart++ // dotfile/dotdir: keep the leading dot
+			}
+			if i == len(segs)-1 {
+				// Keep the final extension (only the last one:
+				// archive.tar.gz -> redacted-<h>.gz).
+				if dot := strings.LastIndex(value, "."); dot > 0 {
+					ext := value[dot+1:]
+					if len(ext) >= 1 && len(ext) <= 10 && isAlnum(ext) {
+						stemEnd = start + dot
+					}
+				}
+			}
+			if stemEnd <= stemStart {
+				continue
+			}
+			stem := text[stemStart:stemEnd]
+			if strings.HasPrefix(stem, "redacted-") {
+				continue // already a placeholder segment
+			}
+			out = append(out, match{
+				kind: KindLocalPath, start: stemStart, end: stemEnd,
+				value: stem, priority: 30, placeholder: segPlace,
+				noCount: counted,
+			})
+			counted = true
 		}
-		if strings.Contains(value, `\Users\`) || strings.Contains(value, "redacted-") {
+	}
+
+	scan := func(re *regexp.Regexp, sep string, escaped bool) {
+		for _, loc := range re.FindAllStringIndex(text, -1) {
+			// A drive letter glued to a word is not a path ("aC:\x").
+			if loc[0] > 0 {
+				prev := text[loc[0]-1]
+				if prev >= 'a' && prev <= 'z' || prev >= 'A' && prev <= 'Z' {
+					continue
+				}
+			}
+			// The plain Users form is handled above, username only.
+			if !escaped && strings.Contains(text[loc[0]:loc[1]], `\Users\`) {
+				continue
+			}
+			emitPath(winPathSegments(text, loc, sep), escaped)
+		}
+	}
+	scan(reWinPath, `\`, false)
+	scan(reWinPathEscaped, `\\`, true)
+	return out
+}
+
+func isAlnum(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
 			continue
 		}
-		drive := value[:2]
-		out = append(out, match{
-			kind: KindLocalPath, start: loc[0], end: loc[1], value: value,
-			priority: 30,
-			placeholder: func(hash string) string {
-				return drive + `\redacted-` + hash
-			},
-		})
+		return false
 	}
-	return out
+	return len(s) > 0
 }
 
 // ---- phone ----
