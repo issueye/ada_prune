@@ -75,6 +75,9 @@ func Run() error {
 
 	quit := func() {
 		quitting = true
+		// The mini window goes first: it floats over other apps and must
+		// not outlive the gateway it reports on.
+		state.closeMini()
 		if tray != nil {
 			tray.Destroy()
 		}
@@ -123,12 +126,26 @@ func Run() error {
 		}
 		state.reloadQuiet()
 
-		installed, trayErr := setUpTray(showWindow, quit)
+		miniEnabled := func() bool { return state.mini.prefs.Enabled }
+		installed, trayErr := setUpTray(showWindow, state.toggleMini, miniEnabled, quit)
 		if trayErr != nil {
 			// A session without a tray is still a working app.
 			state.flash("系统托盘不可用: "+trayErr.Error(), true)
 		} else {
 			tray = installed
+		}
+		// Keep the tray's 显示/隐藏小窗 label honest when the toggle comes
+		// from the title bar, the settings page or the card itself.
+		state.onMiniEnabledChanged = func() {
+			if tray != nil {
+				tray.SetMenu(trayMenu(showWindow, state.toggleMini, miniEnabled, quit))
+			}
+		}
+		// Restore the mini window if it was on when the app last quit. It
+		// polls on its own, so it keeps working with the main window
+		// hidden in the tray.
+		if state.mini.prefs.Enabled {
+			state.showMini()
 		}
 
 		// A slow poll keeps the dashboard honest without a visible spinner. The

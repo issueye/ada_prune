@@ -143,6 +143,12 @@ type uiState struct {
 	// persisted next to the sidebar preference.
 	dark bool
 
+	// mini is the desktop mini window's state (P26, ui/mini.go).
+	mini miniState
+	// onMiniEnabledChanged refreshes surfaces outside the main view that
+	// name the mini window's state — the tray menu label. Run wires it.
+	onMiniEnabledChanged func()
+
 	// Provider form. formOpen shows the panel; formIsNew decides whether saving
 	// creates or updates.
 	formOpen           bool
@@ -330,6 +336,7 @@ func newUIState(a *app.App) *uiState {
 	if v, err := a.Store.GetSetting(settingTheme); err == nil && v == "dark" {
 		s.dark = true
 	}
+	s.mini.prefs = parseMiniPrefs(a.Store.GetSetting)
 	return s
 }
 

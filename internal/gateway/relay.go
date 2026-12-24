@@ -55,7 +55,11 @@ type Relay struct {
 	privacySource func() privacy.Policy
 	// defaultModel is used when the request names none.
 	defaultModel string
-	now          func() time.Time
+	// live is the in-flight book LiveCalls snapshots for the desktop
+	// mini window. It is bookkeeping only: nothing on the data plane
+	// reads it back.
+	live *liveRegistry
+	now  func() time.Time
 }
 
 // NewRelay wires a relay.
@@ -69,7 +73,7 @@ func NewRelay(router *Router, recorder Recorder, log *logging.Logger, limits Lim
 	if limits.NonStreamIdle <= 0 {
 		limits.NonStreamIdle = DefaultLimits().NonStreamIdle
 	}
-	return &Relay{router: router, recorder: recorder, log: log, limits: limits, now: time.Now}
+	return &Relay{router: router, recorder: recorder, log: log, limits: limits, live: &liveRegistry{}, now: time.Now}
 }
 
 // SetLimitsSource makes the relay read its limits per call from fn, so saved
@@ -277,6 +281,23 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 
 	// Upstreams address models by their own name, not the gateway's public one.
 	req.Model = route.Model.UpstreamName
+
+	// Register the call as in flight for the whole upstream exchange —
+	// invoke, streaming or buffered write-back — so the desktop mini
+	// window can name the model being called. The defer covers every
+	// exit below: invoke failure, stream truncation, client disconnect.
+	// Refusals above (routing, capability, privacy block) never reach an
+	// upstream and are not registered. A route model shows the member
+	// model's public name, the one actually serving.
+	if r.live != nil {
+		done := r.live.register(LiveCall{
+			Model:     route.Model.PublicName,
+			Provider:  route.Provider.Name,
+			StartedAt: r.now(),
+			Stream:    req.Stream,
+		})
+		defer done()
+	}
 
 	resp, credential, herr := r.invoke(ctx, route, req, in.Session, in.Timeout, in.attempts)
 	if herr != nil {

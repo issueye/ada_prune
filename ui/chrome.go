@@ -257,6 +257,20 @@ func (s *uiState) titleBar(c *gui.Context) {
 
 		gui.Spacer(c)
 
+		// The mini window's switch lives in the chrome because the card
+		// itself is mouse-passthrough by default and cannot be clicked.
+		miniLabel := "显示桌面小窗"
+		if s.mini.prefs.Enabled {
+			miniLabel = "隐藏桌面小窗"
+		}
+		miniBtn := components.IconButton(c, iconMini(), miniLabel, components.IconButtonPlain)
+		if s.mini.prefs.Enabled {
+			miniBtn.TextColor(accentInk(t))
+		}
+		if miniBtn.Clicked() {
+			s.toggleMini()
+		}
+
 		label := "切换到深色"
 		if s.dark {
 			label = "切换到浅色"

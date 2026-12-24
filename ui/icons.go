@@ -50,5 +50,7 @@ func iconSidebarClose() *gui.SVG   { return lucide.PanelLeftClose() }
 func iconSidebarOpen() *gui.SVG    { return lucide.PanelLeftOpen() }
 func iconSearchField() *gui.SVG    { return lucide.Search() }
 func iconEmptyState() *gui.SVG     { return lucide.Sparkles() }
+func iconMini() *gui.SVG           { return lucide.PictureInPicture2() }
+func iconLock() *gui.SVG           { return lucide.Lock() }
 func iconMore() *gui.SVG           { return lucide.Ellipsis() }
 func iconChevronsUpDown() *gui.SVG { return lucide.ChevronsUpDown() }

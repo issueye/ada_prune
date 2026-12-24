@@ -61,7 +61,7 @@ type settingsSection struct {
 // only when the environment pins configuration keys.
 func (s *uiState) settingsSections() []settingsSection {
 	sections := []settingsSection{
-		{"服务", 4}, {"协议", 3}, {"路由", 2}, {"隐私脱敏", 10}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 2},
+		{"服务", 4}, {"协议", 3}, {"路由", 2}, {"隐私脱敏", 10}, {"小窗", 4}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 2},
 	}
 	if len(s.settings.EnvPinned) > 0 {
 		sections = append(sections, settingsSection{"环境", len(s.settings.EnvPinned)})
@@ -123,6 +123,8 @@ func (s *uiState) settingsSectionCard(c *gui.Context) {
 				s.fieldBanner(c, "粘性只对带会话线索（x-session-id 等或 prompt_cache_key）的请求生效；无线索请求不受影响。保存后立即生效。")
 			case "隐私脱敏":
 				s.privacySectionFields(c)
+			case "小窗":
+				s.miniSettingsFields(c)
 			case "看门狗":
 				gui.Grid(c).FillWidth().Columns(2).Gap(spM).Children(func() {
 					s.fieldStreamIdle(c)
@@ -177,6 +179,8 @@ func (s *uiState) sectionSubtitle(section string) string {
 		return "会话粘性与凭据冷却"
 	case "隐私脱敏":
 		return "发送给上游前在本机检测敏感内容"
+	case "小窗":
+		return "桌面悬浮窗：透明置顶、鼠标穿透、实时调用"
 	case "看门狗":
 		return "上游空闲超时"
 	case "日志":
@@ -265,6 +269,12 @@ func (s *uiState) settingsEffectCard(c *gui.Context) {
 			{"隐私脱敏", boolOnOff(s.settings.Privacy.Enabled), "立即生效"},
 			{"命中动作", privacyActionLabel(s.settings.Privacy.Action), "立即生效"},
 			{"响应还原", boolOnOff(s.settings.Privacy.Restore), "立即生效"},
+		}
+	case "小窗":
+		rows = []settingsEffectRow{
+			{"桌面小窗", boolOnOff(s.mini.prefs.Enabled), "立即生效"},
+			{"透明度", fmt.Sprintf("%.0f%%", s.mini.prefs.Opacity*100), "立即生效"},
+			{"鼠标穿透", boolOnOff(s.mini.prefs.Passthrough), "立即生效"},
 		}
 	case "看门狗":
 		rows = []settingsEffectRow{
