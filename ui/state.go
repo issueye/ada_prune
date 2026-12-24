@@ -299,6 +299,10 @@ type uiState struct {
 	privacyDryRunText    string
 	privacyDryRunHits    string
 	privacyDryRunPreview string
+	// Salt-reset inline confirmation (no popup): armed shows the
+	// confirm row; the note reports the outcome.
+	privacySaltResetArmed bool
+	privacySaltResetNote  string
 }
 
 // routeMemberDraft is one model row of the route form. The chain order

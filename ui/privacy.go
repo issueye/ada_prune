@@ -88,7 +88,51 @@ func (s *uiState) privacySectionFields(c *gui.Context) {
 			})
 		}
 	})
-	s.fieldBanner(c, "规则版边界：人名、地址等无固定形态的内容检不出；占位符映射只存在于单请求内存，不落盘、不进日志。保存后立即生效。")
+	s.fieldBanner(c, "规则版边界：人名、地址等无固定形态的内容检不出；占位符映射只存在于单请求内存，不落盘、不进日志。同一内容的占位符跨请求稳定（保上游缓存）。保存后立即生效。")
+	s.privacySaltResetRow(c)
+}
+
+// privacySaltResetRow is the inline (popup-free) salt rotation entry:
+// arm, then confirm in place. Rotating changes every placeholder, so
+// upstream prompt caches go cold once.
+func (s *uiState) privacySaltResetRow(c *gui.Context) {
+	t := c.Theme()
+	gui.Column(c).FillWidth().Gap(spXS).Children(func() {
+		fieldLabel(c, "占位符盐", "占位符由本地持久盐派生，跨请求稳定以保上游缓存；重置后全部占位符改变，缓存冷一次")
+		if !s.privacySaltResetArmed {
+			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+				if secondaryButton(c, "重置占位符盐").Clicked() {
+					s.privacySaltResetArmed = true
+					s.privacySaltResetNote = ""
+				}
+				if s.privacySaltResetNote != "" {
+					gui.Text(c, s.privacySaltResetNote).FontSize(fsLabel).
+						TextColor(t.TextMuted).Grow(1)
+				}
+			})
+			return
+		}
+		gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+			gui.Text(c, "确认重置？新请求起占位符全部改变。").FontSize(fsLabel).Grow(1)
+			if primaryButton(c, "确认重置").Clicked() {
+				s.runPrivacySaltReset()
+			}
+			if ghostButton(c, "取消").Clicked() {
+				s.privacySaltResetArmed = false
+			}
+		})
+	})
+}
+
+// runPrivacySaltReset calls the admin service synchronously: a local
+// store write, no network involved.
+func (s *uiState) runPrivacySaltReset() {
+	s.privacySaltResetArmed = false
+	if _, err := s.app.Admin.ResetPrivacySalt(context.Background()); err != nil {
+		s.privacySaltResetNote = "重置失败: " + err.Error()
+		return
+	}
+	s.privacySaltResetNote = "已重置，新请求起占位符全部改变"
 }
 
 // privacyDryRunCard is the local preview under the privacy section: paste

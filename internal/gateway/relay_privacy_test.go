@@ -115,6 +115,9 @@ func privacyRelay(adapter *echoAdapter, recorder *fakeRecorder, policy privacy.P
 	relay := NewRelay(NewRouter(fakeCatalog{}, fakeResolver{adapter}), recorder,
 		logging.New("", logging.ParseLevel("error")), DefaultLimits())
 	relay.SetPrivacySource(func() privacy.Policy { return policy })
+	relay.SetPrivacySaltSource(func() ([]byte, error) {
+		return []byte("relay-test-salt-0123456789abcdef"), nil
+	})
 	return relay
 }
 
@@ -252,5 +255,55 @@ func TestRelayPrivacyInvalidPolicyFailsClosed(t *testing.T) {
 	}
 	if out.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", out.Code)
+	}
+}
+
+// A salt provider failure (or no provider at all) refuses the call:
+// forwarding originals or minting per-request placeholders would both
+// silently void the operator's setting.
+func TestRelayPrivacySaltFailureFailsClosed(t *testing.T) {
+	policy := privacy.DefaultPolicy()
+	policy.Enabled = true
+	for _, tc := range []struct {
+		name  string
+		apply func(*Relay)
+	}{
+		{"provider error", func(r *Relay) {
+			r.SetPrivacySaltSource(func() ([]byte, error) { return nil, io.ErrUnexpectedEOF })
+		}},
+		{"no provider", func(r *Relay) { r.SetPrivacySaltSource(nil) }},
+		{"short salt", func(r *Relay) {
+			r.SetPrivacySaltSource(func() ([]byte, error) { return []byte("x"), nil })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := &echoAdapter{}
+			recorder := &fakeRecorder{}
+			relay := privacyRelay(adapter, recorder, policy)
+			tc.apply(relay)
+			out := callRelay(relay, privacyBody)
+			if adapter.calls != 0 {
+				t.Errorf("salt failure forwarded to upstream")
+			}
+			if out.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want 500: %s", out.Code, out.Body.String())
+			}
+		})
+	}
+}
+
+// The same request redacts identically on repeat calls — the property
+// upstream prompt-prefix caches depend on.
+func TestRelayPrivacyPlaceholdersStableAcrossCalls(t *testing.T) {
+	adapter := &echoAdapter{}
+	recorder := &fakeRecorder{}
+	policy := privacy.DefaultPolicy()
+	policy.Enabled = true
+	relay := privacyRelay(adapter, recorder, policy)
+	callRelay(relay, privacyBody)
+	first := adapter.sawText
+	callRelay(relay, privacyBody)
+	if adapter.sawText != first {
+		t.Errorf("placeholders changed across calls:\n%q\n%q", first, adapter.sawText)
 	}
 }

@@ -129,14 +129,19 @@ func (h *HTTPHandler) usage(w http.ResponseWriter, r *http.Request) {
 	h.do(w, func() (any, error) { return h.svc.Usage(r.Context(), q) })
 }
 
-// privacy serves POST /admin/api/privacy/dry-run.
+// privacy serves POST /admin/api/privacy/dry-run and
+// POST /admin/api/privacy/reset-salt.
 func (h *HTTPHandler) privacy(w http.ResponseWriter, r *http.Request, segments []string) {
-	if len(segments) != 2 || segments[1] != "dry-run" {
+	if len(segments) != 2 || (segments[1] != "dry-run" && segments[1] != "reset-salt") {
 		writeError(w, http.StatusNotFound, "not found", "")
 		return
 	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
+		return
+	}
+	if segments[1] == "reset-salt" {
+		h.do(w, func() (any, error) { return h.svc.ResetPrivacySalt(r.Context()) })
 		return
 	}
 	var body struct {

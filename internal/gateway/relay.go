@@ -53,6 +53,10 @@ type Relay struct {
 	// privacySource, when set, supplies the redaction policy per call so a
 	// saved settings change applies to the next request. Nil means off.
 	privacySource func() privacy.Policy
+	// privacySaltSource supplies the persistent placeholder salt. It is
+	// required whenever the policy is enabled: without it the call fails
+	// closed rather than minting per-request placeholders.
+	privacySaltSource func() ([]byte, error)
 	// defaultModel is used when the request names none.
 	defaultModel string
 	// live is the in-flight book LiveCalls snapshots for the desktop
@@ -96,6 +100,12 @@ func (r *Relay) currentLimits() Limits {
 // SetPrivacySource wires the per-call redaction policy. A nil source (the
 // default) keeps redaction off and the data plane byte-identical to before.
 func (r *Relay) SetPrivacySource(fn func() privacy.Policy) { r.privacySource = fn }
+
+// SetPrivacySaltSource wires the persistent placeholder salt provider
+// (the app layer backs it with encrypted storage). Placeholders stay
+// stable across requests and restarts, preserving upstream prompt
+// caches; a provider error refuses the call (fail closed).
+func (r *Relay) SetPrivacySaltSource(fn func() ([]byte, error)) { r.privacySaltSource = fn }
 
 // currentPrivacy returns this call's redaction policy.
 func (r *Relay) currentPrivacy() privacy.Policy {
@@ -233,7 +243,18 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 	// silently void the operator's setting.
 	var privacySession *privacy.Session
 	if policy := r.currentPrivacy(); policy.Enabled {
-		session, err := privacy.NewSession(policy)
+		var salt []byte
+		var saltErr error
+		if r.privacySaltSource == nil {
+			saltErr = errors.New("gateway: privacy salt source not configured")
+		} else {
+			salt, saltErr = r.privacySaltSource()
+		}
+		var session *privacy.Session
+		err := saltErr
+		if err == nil {
+			session, err = privacy.NewSession(policy, salt)
+		}
 		if err != nil {
 			failure := NewClientError(http.StatusInternalServerError,
 				"privacy redaction unavailable; request refused")

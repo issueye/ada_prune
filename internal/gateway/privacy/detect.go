@@ -201,7 +201,14 @@ func detectSecrets(text string) []match {
 			kind: KindCommonSec, start: loc[0], end: loc[1],
 			value: value, priority: 80,
 			placeholder: func(hash string) string {
-				return "AKIAREDACTED" + strings.ToUpper(hash[:4])
+				// 20 chars at base length, like a real access key id;
+				// a longer hash (collision path) lengthens the suffix
+				// instead of truncating back to the same placeholder.
+				n := len(hash) - 4
+				if n < 8 {
+					n = 8
+				}
+				return "AKIAREDACTED" + strings.ToUpper(hash[:n])
 			},
 		})
 	}
@@ -407,7 +414,9 @@ func winPathSegments(text string, loc []int, sep string) []pathSegment {
 
 func detectPaths(text string) []match {
 	var out []match
-	userPlace := func(hash string) string { return "redacted-" + hash[:6] }
+	// Full hash, like segPlace: truncating would defeat the collision
+	// lengthening in placeholderFor and make distinct users collide.
+	userPlace := func(hash string) string { return "redacted-" + hash }
 	segPlace := func(hash string) string { return "redacted-" + hash }
 	skipUser := func(user string) bool {
 		return strings.HasPrefix(user, "redacted-") ||
@@ -651,7 +660,18 @@ func detectIPs(text string) []match {
 		out = append(out, match{
 			kind: KindIPAddress, start: loc[0], end: loc[1], value: value, priority: 40,
 			placeholder: func(hash string) string {
-				return "2001:db8::" + hash[:4]
+				// Documentation prefix plus the hash in 4-digit
+				// groups; a longer hash (collision path) adds
+				// groups instead of truncating to the same address.
+				var b strings.Builder
+				b.WriteString("2001:db8::")
+				for i := 0; i+4 <= len(hash); i += 4 {
+					if i > 0 {
+						b.WriteByte(':')
+					}
+					b.WriteString(hash[i : i+4])
+				}
+				return b.String()
 			},
 		})
 	}

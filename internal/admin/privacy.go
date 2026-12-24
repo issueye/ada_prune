@@ -36,7 +36,13 @@ func (s *Service) PrivacyDryRun(ctx context.Context, text string, kinds map[stri
 		}
 	}
 	policy := privacy.PolicyFrom(settings.Enabled, settings.Action, settings.Restore, settings.Kinds)
-	preview, hits, err := privacy.DryRun(policy, text)
+	// Same persistent salt as the data plane, so preview placeholders
+	// match real requests. The salt itself never leaves the store.
+	salt, err := s.d.Store.PrivacySalt()
+	if err != nil {
+		return PrivacyDryRunResult{}, Errorf(500, "privacy placeholder salt unavailable")
+	}
+	preview, hits, err := privacy.DryRun(policy, text, salt)
 	if err != nil {
 		return PrivacyDryRunResult{}, Errorf(500, "privacy dry-run failed: %v", err)
 	}
@@ -45,6 +51,22 @@ func (s *Service) PrivacyDryRun(ctx context.Context, text string, kinds map[stri
 		out.Hits[string(kind)] = count
 	}
 	return out, nil
+}
+
+// PrivacySaltResetResult confirms a salt rotation. It never carries
+// the salt.
+type PrivacySaltResetResult struct {
+	Reset bool `json:"reset"`
+}
+
+// ResetPrivacySalt rotates the placeholder salt. Every placeholder
+// changes from the next request on; upstream prompt caches go cold
+// once and old placeholders become unlinkable to new ones.
+func (s *Service) ResetPrivacySalt(ctx context.Context) (PrivacySaltResetResult, error) {
+	if err := s.d.Store.ResetPrivacySalt(); err != nil {
+		return PrivacySaltResetResult{}, Errorf(500, "privacy placeholder salt reset failed")
+	}
+	return PrivacySaltResetResult{Reset: true}, nil
 }
 
 // validatePrivacyPatch checks a settings patch's privacy object before it

@@ -137,6 +137,10 @@ func New(opts Options) (*App, error) {
 		p := cfg.Get().Privacy
 		return privacy.PolicyFrom(p.Enabled, p.Action, p.Restore, p.Kinds)
 	})
+	// Persistent placeholder salt (secretbox-encrypted in the store):
+	// placeholders stay stable across requests/restarts so upstream
+	// prompt-prefix caches survive redaction.
+	relay.SetPrivacySaltSource(st.PrivacySalt)
 	// The watchdogs are runtime-tunable from the settings page: every call
 	// reads the current snapshot, so a saved value applies to the next request
 	// without a restart. (The request-body cap in api.Server stays a startup

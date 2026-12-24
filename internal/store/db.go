@@ -236,6 +236,10 @@ type Store struct {
 	degraded bool
 	mu       sync.Mutex
 	now      func() time.Time
+	// saltMu serialises privacy-salt load/generate/rotate; saltCache is
+	// the decrypted salt, loaded once (see privacy_salt.go).
+	saltMu    sync.Mutex
+	saltCache []byte
 }
 
 // Open opens (and creates) the database at path. A failure to open the file

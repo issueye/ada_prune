@@ -6,11 +6,13 @@
 // It is a pure-function kernel like ir and codec: no network, no files, no
 // global mutable state. The placeholder mapping for one request lives only
 // in a Session value in memory; it is never persisted or logged. Only the
-// audit Summary (kinds and counts) may leave the process.
+// audit Summary (kinds and counts) may leave the process. Placeholders are
+// derived from a caller-supplied persistent salt, so the same value maps
+// to the same placeholder across requests and restarts and upstream
+// prompt-prefix caches survive redaction.
 package privacy
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -150,10 +152,14 @@ func (s Summary) KindsHit() []Kind {
 	return out
 }
 
-// Session holds one request's placeholder mapping. The salt is random per
-// session, so a placeholder reveals neither the value (a bare hash of a
-// phone number would be brute-forceable) nor equality across requests.
-// Within the session the same value always maps to the same placeholder.
+// Session holds one request's placeholder mapping. The salt is persistent
+// and local (the caller owns storing it, encrypted), so a placeholder
+// reveals neither the value (a bare hash of a phone number would be
+// brute-forceable) nor anything to anyone without the salt, while the
+// same value maps to the same placeholder in every request — the
+// stability upstream prompt-prefix caches need. The accepted trade-off
+// is linkability: one value's placeholder is recognisable across
+// requests until the operator rotates the salt.
 type Session struct {
 	policy    Policy
 	salt      []byte
@@ -164,20 +170,25 @@ type Session struct {
 	placeList []string // placeholders, longest first, for restore
 }
 
-// NewSession starts a redaction session under policy. It fails when the
-// policy is invalid or randomness is unavailable; the caller must then
-// refuse the request instead of forwarding the original (fail closed).
-func NewSession(policy Policy) (*Session, error) {
+// MinSaltBytes is the shortest placeholder salt NewSession accepts.
+const MinSaltBytes = 16
+
+// NewSession starts a redaction session under policy, deriving
+// placeholders from salt. It fails when the policy is invalid or the
+// salt is missing/short; the caller must then refuse the request
+// instead of forwarding the original (fail closed) — never fall back
+// to a per-request random salt, which would silently break placeholder
+// stability (and with it upstream prompt caches).
+func NewSession(policy Policy, salt []byte) (*Session, error) {
 	if err := policy.Validate(); err != nil {
 		return nil, err
 	}
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return nil, fmt.Errorf("privacy: randomness unavailable: %w", err)
+	if len(salt) < MinSaltBytes {
+		return nil, fmt.Errorf("privacy: placeholder salt too short (%d bytes)", len(salt))
 	}
 	return &Session{
 		policy:  policy,
-		salt:    salt,
+		salt:    append([]byte(nil), salt...),
 		byValue: map[string]string{},
 		byPlace: map[string]string{},
 		hits:    map[Kind]int{},
@@ -201,8 +212,13 @@ func (s *Session) placeholderFor(m match) string {
 		return place
 	}
 	// Lengthen the hash suffix until the placeholder is unique in the
-	// session; a collision would restore the wrong original.
-	for _, digits := range []int{8, 12, 16, 24, 32} {
+	// session; a collision would restore the wrong original. The base
+	// length is 12 hex digits (48 bits): with thousands of distinct
+	// values in one history a base-length collision — the only case
+	// where placeholder length depends on which other values share the
+	// request — is negligible (~2e-7 at 10k values), at a cost of four
+	// extra characters per placeholder versus the old 8.
+	for _, digits := range []int{12, 16, 24, 32} {
 		place := m.placeholder(s.hash(m.kind, m.value, digits))
 		if existing, taken := s.byPlace[place]; !taken || existing == m.value {
 			s.byValue[key] = place
@@ -396,12 +412,13 @@ func (r *StreamRestorer) holdback(buf string) int {
 }
 
 // DryRun redacts text under the policy's kind switches regardless of the
-// enabled flag and action, for the settings-page preview. Nothing is
-// persisted; the mapping dies with the call.
-func DryRun(policy Policy, text string) (preview string, hits map[Kind]int, err error) {
+// enabled flag and action, for the settings-page preview. It uses the
+// same persistent salt as real requests, so preview placeholders match
+// what an upstream would see; the mapping itself dies with the call.
+func DryRun(policy Policy, text string, salt []byte) (preview string, hits map[Kind]int, err error) {
 	policy.Enabled = true
 	policy.Action = ActionRedact
-	session, err := NewSession(policy)
+	session, err := NewSession(policy, salt)
 	if err != nil {
 		return "", nil, err
 	}

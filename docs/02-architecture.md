@@ -205,6 +205,10 @@ func New(opts Options) (*App, error) {
   priority 策略不读权重。会话粘性绑定与凭据冷却均为内存态（绑定键为
   会话哈希、不存原始会话 ID），不落库；
 - `settings` 里固定键 `route_pinned_credential_id` 存人工固定的凭据；
+  固定键 `privacy_placeholder_salt` 存隐私脱敏占位符的持久盐（32 字节随机，
+  secretbox 加密后落盘，明文只在进程内存；不导出、不进 API/日志），
+  同一敏感值跨请求、跨重启占位相同以保上游提示词前缀缓存，
+  可经 `POST /admin/api/privacy/reset-salt` 轮换；
 - `usage_daily.day`：**服务器本地日历日**（`YYYY-MM-DD`），与 `admin.Overview`
   的「今日」（本地零点起）同一口径；`/admin/api/usage` 的 `from/to` 也按本地日解释。
   日桶若用 UTC，东八区凌晨的请求会落进「昨日」桶，桌面端「对比昨日」就会读错行。

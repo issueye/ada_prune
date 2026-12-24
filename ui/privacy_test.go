@@ -17,7 +17,7 @@ func TestPrivacySettingsSectionRenders(t *testing.T) {
 	tt.SetSize(720, 640)
 	tt.Frame()
 
-	for _, want := range []string{"启用隐私脱敏", "响应还原", "命中动作", "检测类别", "试运行"} {
+	for _, want := range []string{"启用隐私脱敏", "响应还原", "命中动作", "检测类别", "试运行", "重置占位符盐"} {
 		if !tt.HasText(want) {
 			t.Errorf("privacy section missing %q; texts: %v", want, tt.Texts())
 		}

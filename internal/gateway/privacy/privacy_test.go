@@ -8,11 +8,13 @@ import (
 	"github.com/learningdog1/ada_prune/internal/gateway/ir"
 )
 
+var testSalt = []byte("test-salt-0123456789abcdef012345")
+
 func redactAll(t *testing.T, text string) (string, *Session) {
 	t.Helper()
 	policy := DefaultPolicy()
 	policy.Enabled = true
-	s, err := NewSession(policy)
+	s, err := NewSession(policy, testSalt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +120,7 @@ func TestKindSwitchOff(t *testing.T) {
 	policy := DefaultPolicy()
 	policy.Enabled = true
 	policy.Kinds[KindEmail] = false
-	s, err := NewSession(policy)
+	s, err := NewSession(policy, testSalt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,11 +131,11 @@ func TestKindSwitchOff(t *testing.T) {
 }
 
 func TestInvalidPolicyFailsClosed(t *testing.T) {
-	if _, err := NewSession(Policy{Enabled: true, Action: "shred"}); err == nil {
+	if _, err := NewSession(Policy{Enabled: true, Action: "shred"}, testSalt); err == nil {
 		t.Error("invalid action accepted")
 	}
 	if _, err := NewSession(Policy{Enabled: true, Action: ActionRedact,
-		Kinds: map[Kind]bool{"fingerprint": true}}); err == nil {
+		Kinds: map[Kind]bool{"fingerprint": true}}, testSalt); err == nil {
 		t.Error("unknown kind accepted")
 	}
 }
@@ -186,7 +188,7 @@ func TestApplyRequestScope(t *testing.T) {
 	}
 	policy := DefaultPolicy()
 	policy.Enabled = true
-	s, err := NewSession(policy)
+	s, err := NewSession(policy, testSalt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +217,7 @@ func TestApplyRequestScope(t *testing.T) {
 }
 
 func TestDryRun(t *testing.T) {
-	preview, hits, err := DryRun(DefaultPolicy(), "a@corp.com")
+	preview, hits, err := DryRun(DefaultPolicy(), "a@corp.com", testSalt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +226,7 @@ func TestDryRun(t *testing.T) {
 	}
 }
 
-var reSegPlace = regexp.MustCompile(`^redacted-[0-9a-f]{8}$`)
+var reSegPlace = regexp.MustCompile(`^redacted-[0-9a-f]{12}$`)
 
 // A generic drive path keeps its structure: drive, separators, depth and
 // final extension survive; only the segment names are replaced. Audit
@@ -343,7 +345,7 @@ func TestWinPathEscapedInToolArguments(t *testing.T) {
 	}}
 	policy := DefaultPolicy()
 	policy.Enabled = true
-	s, err := NewSession(policy)
+	s, err := NewSession(policy, testSalt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,12 +442,50 @@ func TestUNCPathNotCovered(t *testing.T) {
 }
 
 func TestDryRunPath(t *testing.T) {
-	preview, hits, err := DryRun(DefaultPolicy(), `E:\codes\ada_work\main.go`)
+	preview, hits, err := DryRun(DefaultPolicy(), `E:\codes\ada_work\main.go`, testSalt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(preview, "ada_work") || !strings.HasSuffix(preview, ".go") ||
 		hits[KindLocalPath] != 1 {
 		t.Errorf("preview=%q hits=%v", preview, hits)
+	}
+}
+
+// Same salt, same placeholders across sessions (the prompt-cache
+// property); a different salt changes every placeholder.
+func TestPlaceholderStableAcrossSessions(t *testing.T) {
+	text := `联系 alice@corp.com，文件 E:\codes\ada_work\main.go，电话 13912345678`
+	first, _ := redactAll(t, text)
+	second, _ := redactAll(t, text)
+	if first != second {
+		t.Errorf("same salt, different placeholders:\n%q\n%q", first, second)
+	}
+	policy := DefaultPolicy()
+	policy.Enabled = true
+	other, err := NewSession(policy, []byte("other-salt-0123456789abcdef01234"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := other.RedactText(text); got == first {
+		t.Errorf("different salt, same placeholders: %q", got)
+	}
+	// Dry-run under the same salt matches a real session byte-for-byte.
+	preview, _, err := DryRun(DefaultPolicy(), text, testSalt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview != first {
+		t.Errorf("dry-run preview differs from session:\n%q\n%q", preview, first)
+	}
+}
+
+func TestNewSessionRejectsShortSalt(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.Enabled = true
+	for _, salt := range [][]byte{nil, []byte("short")} {
+		if _, err := NewSession(policy, salt); err == nil {
+			t.Errorf("salt %q accepted", salt)
+		}
 	}
 }
