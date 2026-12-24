@@ -24,8 +24,9 @@ var usageGroupOptions = []struct {
 }
 
 // usagePage aggregates consumption. It leads with the token instrument band,
-// then the daily trend, then the detail table whose grouping the user picks —
-// the same band / surface / table language the rest of the console speaks.
+// then the daily trend (Token / requests / cost), the model and provider
+// share charts, then the detail table whose grouping the user picks — the
+// same band / surface / table language the rest of the console speaks.
 func (s *uiState) usagePage(c *gui.Context) {
 	t := c.Theme()
 	s.pageScroll(c, func() {
@@ -68,6 +69,8 @@ func (s *uiState) usagePage(c *gui.Context) {
 		s.usageKpiBand(c)
 
 		s.usageTrendCard(c)
+
+		s.usageShareCards(c)
 
 		rows := s.usage.Rows
 		if len(rows) == 0 {
@@ -113,28 +116,94 @@ func (s *uiState) usageKpiBand(c *gui.Context) {
 	})
 }
 
-// usageTrendCard is the daily token trend: the surface's header (title,
-// caption, legend), the stacked bars with date ticks, and the one-line footer.
+// usageTrendMetrics are the trend chart's measures in switch order: the
+// value the state keeps, the segment label, the card title and caption.
+var usageTrendMetrics = []struct {
+	Value   string
+	Label   string
+	Title   string
+	Caption string
+}{
+	{"token", "Token", "Token 趋势", "每日输入与输出堆叠"},
+	{"requests", "请求", "请求趋势", "每日请求数"},
+	{"cost", "费用", "费用趋势", "每日费用（USD）"},
+}
+
+// usageTrendMetricIndex resolves the state's metric to its switch position,
+// defaulting to Token for anything unrecognized.
+func (s *uiState) usageTrendMetricIndex() int {
+	for i, m := range usageTrendMetrics {
+		if s.usageTrendMetric == m.Value {
+			return i
+		}
+	}
+	return 0
+}
+
+// usageTrendCard is the daily trend: the surface's header (title and caption
+// follow the chosen metric, the metric switch and — for Token — the legend),
+// the bars with date ticks, and the one-line footer. Switching the metric
+// only re-renders from the daily buckets already loaded; the rows carry
+// requests and cost beside the token counts.
 func (s *uiState) usageTrendCard(c *gui.Context) {
 	t := c.Theme()
+	metric := usageTrendMetrics[s.usageTrendMetricIndex()]
 	surface(c, func() {
-		panelHeader(c, "Token 趋势", usageRangeLabel(s.usageRange)+" · 每日输入与输出堆叠",
+		panelHeader(c, metric.Title, usageRangeLabel(s.usageRange)+" · "+metric.Caption,
 			func() {
-				legendDot(c, t.Accent, "输入")
-				legendDot(c, t.Warning, "输出")
+				if metric.Value == "token" {
+					legendDot(c, t.Accent, "输入")
+					legendDot(c, t.Warning, "输出")
+				}
+				labels := make([]string, len(usageTrendMetrics))
+				for i, m := range usageTrendMetrics {
+					labels[i] = m.Label
+				}
+				index := s.usageTrendMetricIndex()
+				tabs := components.Tabs(c, &index, components.TabsHighlight, labels...)
+				if tabs.List.Changed() {
+					s.usageTrendMetric = usageTrendMetrics[index].Value
+				}
 			})
 		panelBody(c, func() {
-			s.tokenChart(c)
+			s.trendChart(c)
 		})
 	})
 }
 
-// tokenChart stacks input under output per day. Days without usage keep a
-// baseline tick so a quiet day reads as zero rather than missing data, and a
-// hover reads a day out without crosshair maths. Date ticks follow the
-// dashboard chart's axis: evenly spaced bare labels that fit their column.
-func (s *uiState) tokenChart(c *gui.Context) {
+// trendValue reads one day's measure for the chosen metric.
+func trendValue(metric string, r store.UsageRow) float64 {
+	switch metric {
+	case "requests":
+		return float64(r.Requests)
+	case "cost":
+		return r.Cost
+	default:
+		return float64(r.InputTokens + r.OutputTokens)
+	}
+}
+
+// trendFormat renders a trend total or peak in the metric's unit.
+func trendFormat(metric string, v float64) string {
+	switch metric {
+	case "requests":
+		return fmtInt(int64(v)) + " 次"
+	case "cost":
+		return "$" + fmtMoney(v)
+	default:
+		return fmtInt(int64(v)) + " token"
+	}
+}
+
+// trendChart draws the daily bars for the chosen metric: Token stacks input
+// under output, requests and cost are single-tone bars. Days without usage
+// keep a baseline tick so a quiet day reads as zero rather than missing
+// data, and a hover reads a day out without crosshair maths. Date ticks
+// follow the dashboard chart's axis: evenly spaced bare labels that fit
+// their column.
+func (s *uiState) trendChart(c *gui.Context) {
 	t := c.Theme()
+	metric := usageTrendMetrics[s.usageTrendMetricIndex()].Value
 	rows := s.usageDaily.Rows
 	if len(rows) == 0 {
 		emptyState(c, "这个区间没有 token 用量", "发起调用后这里会按天显示输入与输出 token")
@@ -163,11 +232,10 @@ func (s *uiState) tokenChart(c *gui.Context) {
 		}
 	}
 
-	var peak, total int64
+	var peak, total float64
 	var peakDay string
 	for _, day := range days {
-		r := byDay[day]
-		v := r.InputTokens + r.OutputTokens
+		v := trendValue(metric, byDay[day])
 		total += v
 		if v > peak {
 			peak = v
@@ -175,7 +243,14 @@ func (s *uiState) tokenChart(c *gui.Context) {
 		}
 	}
 	if peak <= 0 {
-		emptyState(c, "这个区间没有 token 用量", "换一个区间，或先发起调用")
+		switch metric {
+		case "requests":
+			emptyState(c, "这个区间没有请求", "换一个区间，或先发起调用")
+		case "cost":
+			emptyState(c, "这个区间没有费用", "换一个区间，或先发起调用")
+		default:
+			emptyState(c, "这个区间没有 token 用量", "换一个区间，或先发起调用")
+		}
 		return
 	}
 
@@ -183,18 +258,26 @@ func (s *uiState) tokenChart(c *gui.Context) {
 		for _, day := range days {
 			day := day
 			r := byDay[day]
-			input, output := r.InputTokens, r.OutputTokens
-			v := input + output
+			v := trendValue(metric, r)
 			col := gui.Column(c).Grow(1).Justify(gui.End)
 			col.Children(func() {
 				if v == 0 {
 					gui.Box(c).FillWidth().Height(3).Radius(2).Background(t.Border)
 					return
 				}
-				height := float32(v) / float32(peak) * 96
+				height := float32(v / peak * 96)
 				if height < 4 {
 					height = 4
 				}
+				if metric != "token" {
+					tone := t.Accent
+					if metric == "cost" {
+						tone = t.Success
+					}
+					gui.Box(c).FillWidth().Height(height).Radius(2).Background(tone)
+					return
+				}
+				input, output := r.InputTokens, r.OutputTokens
 				inputHeight := height * float32(input) / float32(v)
 				outputHeight := height - inputHeight
 				// Both series keep a visible sliver even when one of them is tiny.
@@ -213,8 +296,15 @@ func (s *uiState) tokenChart(c *gui.Context) {
 						Background(t.Accent)
 				}
 			})
-			col.Tooltip(fmt.Sprintf("%s · 输入 %s · 输出 %s", day,
-				fmtTokens(input), fmtTokens(output)))
+			switch metric {
+			case "requests":
+				col.Tooltip(fmt.Sprintf("%s · 请求 %s 次", day, fmtInt(r.Requests)))
+			case "cost":
+				col.Tooltip(fmt.Sprintf("%s · 费用 $%s", day, fmtMoney(r.Cost)))
+			default:
+				col.Tooltip(fmt.Sprintf("%s · 输入 %s · 输出 %s", day,
+					fmtTokens(r.InputTokens), fmtTokens(r.OutputTokens)))
+			}
 		}
 	})
 
@@ -235,9 +325,9 @@ func (s *uiState) tokenChart(c *gui.Context) {
 	})
 
 	gui.Row(c).FillWidth().Gap(spL).AlignItems(gui.Center).Children(func() {
-		gui.Text(c, "合计 "+fmtInt(total)+" token").FontSize(fsLabel).Font(monoFamily).
+		gui.Text(c, "合计 "+trendFormat(metric, total)).FontSize(fsLabel).Font(monoFamily).
 			TextColor(textSecondary(t))
-		gui.Text(c, "峰值 "+fmtInt(peak)+"（"+peakDay+"）").FontSize(fsLabel).
+		gui.Text(c, "峰值 "+trendFormat(metric, peak)+"（"+peakDay+"）").FontSize(fsLabel).
 			Font(monoFamily).TextColor(textSecondary(t))
 		gui.Spacer(c)
 		gui.Text(c, days[0]+" → "+days[len(days)-1]).FontSize(fsLabel).

@@ -57,8 +57,15 @@ type uiState struct {
 	logs        store.LogsPage
 	usage       store.UsagePage
 	usageDaily  store.UsagePage
-	settings    admin.SettingsView
-	adapters    []provider.Descriptor
+	// usageByModel / usageByProvider feed the statistics page's share
+	// charts, whatever dimension the detail table groups by.
+	usageByModel    store.UsagePage
+	usageByProvider store.UsagePage
+	// usageTrendMetric picks the trend chart's measure: token (default),
+	// requests or cost. Switching re-renders from usageDaily, no refetch.
+	usageTrendMetric string
+	settings         admin.SettingsView
+	adapters         []provider.Descriptor
 
 	// Selection per table, -1 for none.
 	providerSel int
@@ -309,24 +316,25 @@ var logPageSizeOptions = []string{"20", "50", "100", "200"}
 
 func newUIState(a *app.App) *uiState {
 	s := &uiState{
-		app:             a,
-		page:            "/",
-		logEndpoint:     "全部",
-		logStatus:       "全部",
-		logPage:         1,
-		logPageSize:     20,
-		liveTail:        true,
-		usageGroup:      "day",
-		usageRange:      "30d",
-		providerSel:     -1,
-		credSel:         -1,
-		keySel:          -1,
-		logSel:          -1,
-		recentSel:       -1,
-		chatStreamOn:    true,
-		chatTemperature: 0.7,
-		chatPickerWidth: 276,
-		chatSend:        a.TestChat,
+		app:              a,
+		page:             "/",
+		logEndpoint:      "全部",
+		logStatus:        "全部",
+		logPage:          1,
+		logPageSize:      20,
+		liveTail:         true,
+		usageGroup:       "day",
+		usageRange:       "30d",
+		usageTrendMetric: "token",
+		providerSel:      -1,
+		credSel:          -1,
+		keySel:           -1,
+		logSel:           -1,
+		recentSel:        -1,
+		chatStreamOn:     true,
+		chatTemperature:  0.7,
+		chatPickerWidth:  276,
+		chatSend:         a.TestChat,
 	}
 	// The collapsed sidebar survives restarts; a missing or unreadable
 	// setting just means the default (expanded).
@@ -437,15 +445,17 @@ type fetched struct {
 }
 
 type lists struct {
-	providers   []admin.ProviderView
-	models      []admin.ModelView
-	routeModels []store.RouteModel
-	credentials []store.Credential
-	clientKeys  []store.ClientKey
-	endpoints   []store.Endpoint
-	logs        store.LogsPage
-	usage       store.UsagePage
-	usageDaily  store.UsagePage
+	providers       []admin.ProviderView
+	models          []admin.ModelView
+	routeModels     []store.RouteModel
+	credentials     []store.Credential
+	clientKeys      []store.ClientKey
+	endpoints       []store.Endpoint
+	logs            store.LogsPage
+	usage           store.UsagePage
+	usageDaily      store.UsagePage
+	usageByModel    store.UsagePage
+	usageByProvider store.UsagePage
 	// failed7d counts the window's 4xx+5xx rows for the dashboard's
 	// availability line; usage_daily does not track errors.
 	failed7d int64
@@ -478,6 +488,8 @@ func (s *uiState) onPageChange() {
 	}
 	s.usage = store.UsagePage{}
 	s.usageDaily = store.UsagePage{}
+	s.usageByModel = store.UsagePage{}
+	s.usageByProvider = store.UsagePage{}
 	s.logs = store.LogsPage{}
 	s.reload()
 }

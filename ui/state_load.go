@@ -189,7 +189,35 @@ func (s *uiState) fetch(page string) (fetched, error) {
 		if err != nil {
 			return f, err
 		}
-		f.lists = &lists{usage: result, usageDaily: daily}
+		// The share charts aggregate the same window by model and by
+		// provider, independent of the table's grouping tab.
+		byModel, err := s.app.Admin.Usage(ctx, admin.UsageQuery{From: from, GroupBy: store.GroupByModel})
+		if err != nil {
+			return f, err
+		}
+		byProvider, err := s.app.Admin.Usage(ctx, admin.UsageQuery{From: from, GroupBy: store.GroupByProvider})
+		if err != nil {
+			return f, err
+		}
+		// The by-provider aggregation carries only provider ids; resolve
+		// the names from the catalogue so the chart (and the by-provider
+		// table) can label its rows. A provider deleted since its usage
+		// was recorded simply stays unnamed here and falls back in the view.
+		if providers, err := s.app.Admin.ListProviders(ctx); err == nil {
+			names := make(map[int64]string, len(providers))
+			for _, p := range providers {
+				names[p.ID] = p.Name
+			}
+			for i := range byProvider.Rows {
+				byProvider.Rows[i].ProviderName = names[byProvider.Rows[i].ProviderID]
+			}
+			for i := range result.Rows {
+				if result.Rows[i].ProviderName == "" {
+					result.Rows[i].ProviderName = names[result.Rows[i].ProviderID]
+				}
+			}
+		}
+		f.lists = &lists{usage: result, usageDaily: daily, usageByModel: byModel, usageByProvider: byProvider}
 
 	case "/providers":
 		rows, err := s.app.Admin.ListProviders(ctx)
@@ -388,6 +416,8 @@ func (s *uiState) apply(page string, f fetched) {
 	case "/usage":
 		s.usage = f.lists.usage
 		s.usageDaily = f.lists.usageDaily
+		s.usageByModel = f.lists.usageByModel
+		s.usageByProvider = f.lists.usageByProvider
 	case "/providers":
 		// Keep the detail drawer on the same provider across the refresh the
 		// way the log drawer does: match by id, not by index. Following the
