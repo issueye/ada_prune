@@ -797,6 +797,57 @@ func TestProviderRowClickOpensDetailDrawer(t *testing.T) {
 	}
 }
 
+// TestDetailDrawerClearsWindowControls pins the drawer's top inset: the
+// panel starts below the self-drawn title bar, so its header and close
+// button never sit under the window's minimise/maximise/close controls in
+// the top-right corner. Both drawers share modalDrawer; both are checked at
+// the wide and the 720 narrow width.
+func TestDetailDrawerClearsWindowControls(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		page  string
+		open  func(*uiState)
+		title string
+		close string
+	}{
+		{"logs", "/logs", func(s *uiState) { s.logSel = 0 }, "请求详情", "关闭请求详情"},
+		{"providers", "/providers", func(s *uiState) { s.providerSel = 0 }, "供应商详情", "关闭供应商详情"},
+	} {
+		for _, width := range []int{1440, 720} {
+			state, tt := newTester(t)
+			seedDemoData(t, state)
+			// The desktop window hides its title bar, so the controls take
+			// room on the right (140 DIPs for three buttons on Windows).
+			tt.SetTitleBar(gui.TitleBar{Height: 40, Left: 0, Right: 140})
+			tt.SetSize(width, 900)
+			state.page = tc.page
+			if err := state.refresh(); err != nil {
+				t.Fatalf("%s %d: refresh: %v", tc.name, width, err)
+			}
+			tc.open(state)
+			tt.Frame()
+			tt.Advance(250 * time.Millisecond)
+
+			title, ok := tt.Find(tc.title)
+			if !ok {
+				t.Fatalf("%s %d: drawer title missing; texts: %v", tc.name, width, tt.Texts())
+			}
+			if title.Y < 40 {
+				t.Fatalf("%s %d: drawer title %+v intrudes into the 40px title bar",
+					tc.name, width, title)
+			}
+			closeBtn, ok := tt.Find(tc.close)
+			if !ok {
+				t.Fatalf("%s %d: drawer close button missing", tc.name, width)
+			}
+			if closeBtn.Y < 40 {
+				t.Fatalf("%s %d: drawer close button %+v overlaps the window controls",
+					tc.name, width, closeBtn)
+			}
+		}
+	}
+}
+
 // TestProviderDrawerSelectionSurvivesRefreshByID pins the refresh contract for
 // the provider drawer: a background reload keeps the drawer on the same
 // provider (matched by id, not by index), and deleting that provider closes

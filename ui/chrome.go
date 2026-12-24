@@ -228,13 +228,21 @@ func fmtUptime(seconds int64) string {
 // counts belong to the status strip at the foot of the workspace card. The
 // window's own controls float above it, so its padding comes from the room they
 // take.
+// titleBarHeight is the height the self-drawn title bar occupies, floored
+// so the strip never collapses on platforms that report no inset. Overlays
+// that reach the window's top edge (the detail drawer) start below it, clear
+// of the window controls floating in the strip.
+func titleBarHeight(c *gui.Context) float32 {
+	if height := c.TitleBar().Height; height >= 36 {
+		return height
+	}
+	return 36
+}
+
 func (s *uiState) titleBar(c *gui.Context) {
 	t := c.Theme()
 	bar := c.TitleBar()
-	height := bar.Height
-	if height < 36 {
-		height = 36
-	}
+	height := titleBarHeight(c)
 
 	gui.Row(c).Height(height).FillWidth().Padding(0, bar.Right+spS, 0, bar.Left+10).
 		DragWindow().Background(t.Background).AlignItems(gui.Center).Children(func() {

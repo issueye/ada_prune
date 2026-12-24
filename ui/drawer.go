@@ -54,8 +54,12 @@ func modalDrawer(c *gui.Context, open bool, options drawerOptions) {
 		width = w - 2*spS
 	}
 	gui.Overlay(c, func() {
+		// The backdrop dims the whole window, but the panel starts below
+		// the title bar: flush with the top edge its header — and the
+		// close button at its right end — would sit under the window's
+		// own minimise/maximise/close controls.
 		back := gui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Justify(gui.End).Padding(spS).
+			Justify(gui.End).Padding(titleBarHeight(c)+spS, spS, spS, spS).
 			Background(gui.RGBA(0, 0, 0, 0.18)).Modal().Transition(drawerFade)
 		clicked := back.Clicked()
 		escape := back.OverlayShortcut(0, gui.KeyEscape)
