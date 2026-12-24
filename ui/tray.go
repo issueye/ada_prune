@@ -13,6 +13,12 @@ import (
 //go:embed tray.png
 var trayIconPNG []byte
 
+// trayIcon2xPNG is the 64×64 copy for high-DPI panels, kept beside
+// the 32×32 so both regenerate from tools/genicon together.
+//
+//go:embed tray@2x.png
+var trayIcon2xPNG []byte
+
 // setUpTray installs the tray icon and its menu. It returns nil when the platform
 // offers no tray (some Linux sessions), which must not stop the app.
 func setUpTray(onShow, onQuit func()) (*mygo.Tray, error) {

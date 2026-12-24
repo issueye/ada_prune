@@ -69,10 +69,18 @@ func (s *uiState) brand(c *gui.Context, folded bool) {
 		row = row.Padding(0, 0).Justify(gui.Center)
 	}
 	row.Children(func() {
-		plate := gui.Box(c).Size(24, 24).Radius(6).Center().Background(t.Accent)
-		plate.Children(func() {
-			gui.Text(c, "A").FontSize(fsLabel).Bold().TextColor(t.AccentText)
-		})
+		// The logo tile carries its own warm-paper ground, so it reads
+		// on the light and dark rail alike; the monogram plate is only
+		// a fallback if the embedded bitmap ever fails to decode.
+		var plate gui.Element
+		if brandLogo != nil {
+			plate = gui.Image(c, brandLogo).Size(24, 24).Radius(6)
+		} else {
+			plate = gui.Box(c).Size(24, 24).Radius(6).Center().Background(t.Accent)
+			plate.Children(func() {
+				gui.Text(c, "A").FontSize(fsLabel).Bold().TextColor(t.AccentText)
+			})
+		}
 		if folded {
 			plate.Label("AdaPrune")
 			return

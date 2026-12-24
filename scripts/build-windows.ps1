@@ -41,9 +41,18 @@ New-Item -ItemType Directory -Force $out | Out-Null
 # headless binary must be written after it, not before.
 if ($Plain) {
     Write-Host "  AdaPrune.exe (plain build)" -ForegroundColor DarkGray
-    & go build -trimpath -tags mygo_noinspector -ldflags "$ldbase -H=windowsgui" `
-        -o (Join-Path $out "AdaPrune.exe") ./cmd/prune-desktop
-    if ($LASTEXITCODE -ne 0) { throw "go build prune-desktop failed ($LASTEXITCODE)" }
+    # Plain go build has no icon step of its own: genicon emits the
+    # .syso resource the linker embeds, removed again afterwards.
+    $syso = Join-Path $root "cmd/prune-desktop/prune_windows_$Arch.syso"
+    & go run ./tools/genicon -syso $Arch -o $syso
+    if ($LASTEXITCODE -ne 0) { throw "genicon -syso failed ($LASTEXITCODE)" }
+    try {
+        & go build -trimpath -tags mygo_noinspector -ldflags "$ldbase -H=windowsgui" `
+            -o (Join-Path $out "AdaPrune.exe") ./cmd/prune-desktop
+        if ($LASTEXITCODE -ne 0) { throw "go build prune-desktop failed ($LASTEXITCODE)" }
+    } finally {
+        Remove-Item $syso -ErrorAction SilentlyContinue
+    }
 } else {
     Write-Host "  AdaPrune.exe (mygo build: icon, manifest, version)" -ForegroundColor DarkGray
     # The mygo CLI reads mygo.json for the name, the icon and the entry point.

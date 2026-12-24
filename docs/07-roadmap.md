@@ -431,7 +431,7 @@ POST /v1/responses (Responses 入站, openai_responses 模型)
 
 | 交付项 | 落点 | 验证 |
 | :--- | :--- | :--- |
-| 应用图标 | `resources/icon.png`（512）、`icon-small.png`（128）、`tools/logo/gen.py` 生成 | 视觉检查 |
+| 应用图标 | `resources/icon.png`（512）、`icon-small.png`（128）、`tools/genicon` 生成 | 视觉检查 |
 | 打包脚本 | `scripts/build-windows.ps1` | 产出 `AdaPrune.exe`（GUI 子系统）与 `prune-server.exe`（控制台） |
 | 子系统自检 | 脚本读 PE 头 `OptionalHeader.Subsystem` | 若非 2（GUI）则报错 |
 | mygo 工具依赖 | `go.mod` 的 `tool github.com/egoist/mygo/cmd/mygo` | `go tool mygo version` → 0.7.4 |
@@ -495,7 +495,7 @@ Building AdaPrune 0.1.0 (dev) for windows/amd64
 
 | 改动 | 说明 |
 | :--- | :--- |
-| 托盘图标 | `ui/tray.png`（32×32，由 `tools/logo/gen.py` 的图标缩放）；左键唤出窗口，菜单 打开管理界面 / 复制服务地址 / 退出；托盘不可用时只提示，不影响启动 |
+| 托盘图标 | `ui/tray.png`（32×32，由 `tools/genicon` 的图标缩放）；左键唤出窗口，菜单 打开管理界面 / 复制服务地址 / 退出；托盘不可用时只提示，不影响启动 |
 | 供应商改为弹窗 | 用 `ui.Modal` 打开，Esc / 点遮罩关闭；从任何页面都能打开，与背后的列表不再混淆 |
 | 类型 → 协议 | 下拉只有 `Anthropic Messages` / `OpenAI Chat` / `OpenAI Responses`；适配器由协议推导 |
 | 状态信息移到页脚 | 标题栏只留品牌与版本；「运行中 / 服务地址 / 数据目录 / 在途 / 运行时长 / 存储 / 适配器数」全部进页脚 |
