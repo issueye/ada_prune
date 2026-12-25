@@ -14,6 +14,9 @@ import (
 // the API, logs, or the export bundle.
 const privacySaltSettingKey = "privacy_placeholder_salt"
 
+// privacySaltAAD binds the salt ciphertext to its settings row (P36).
+const privacySaltAAD = "setting:" + privacySaltSettingKey
+
 // privacySaltBytes is the generated salt length.
 const privacySaltBytes = 32
 
@@ -46,7 +49,7 @@ func (s *Store) PrivacySalt() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		cipher, err := box.Encrypt(base64.StdEncoding.EncodeToString(salt))
+		cipher, err := box.Encrypt(base64.StdEncoding.EncodeToString(salt), privacySaltAAD)
 		if err != nil {
 			return nil, fmt.Errorf("store: encrypt privacy salt: %w", err)
 		}
@@ -64,7 +67,7 @@ func (s *Store) PrivacySalt() ([]byte, error) {
 			return nil, errors.New("store: privacy salt vanished during creation")
 		}
 	}
-	plain, err := box.Decrypt(stored)
+	plain, err := box.Decrypt(stored, privacySaltAAD)
 	if err != nil {
 		return nil, fmt.Errorf("store: decrypt privacy salt: %w", err)
 	}
@@ -94,7 +97,7 @@ func (s *Store) ResetPrivacySalt() error {
 	if err != nil {
 		return err
 	}
-	cipher, err := box.Encrypt(base64.StdEncoding.EncodeToString(salt))
+	cipher, err := box.Encrypt(base64.StdEncoding.EncodeToString(salt), privacySaltAAD)
 	if err != nil {
 		return fmt.Errorf("store: encrypt privacy salt: %w", err)
 	}

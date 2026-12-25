@@ -304,6 +304,13 @@ type uiState struct {
 	// confirm row; the note reports the outcome.
 	privacySaltResetArmed bool
 	privacySaltResetNote  string
+	// Master-key rotation + client-key reveal switch (settings 数据区).
+	masterKeyRotateArmed bool
+	masterKeyRotateNote  string
+	clientKeyReveal      bool
+	clientKeyRevealKnown bool
+	clientKeyRevealArmed bool
+	clientKeyRevealNote  string
 }
 
 // routeMemberDraft is one model row of the route form. The chain order

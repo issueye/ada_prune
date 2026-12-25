@@ -111,6 +111,9 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "privacy":
 		h.privacy(w, r, segments)
 		return
+	case "security":
+		h.security(w, r, segments)
+		return
 	case "logs":
 		h.logs(w, r)
 		return
@@ -915,5 +918,40 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "duplicate value", "")
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error(), "")
+	}
+}
+
+// security serves POST /admin/api/security/rotate-master-key and
+// GET/PUT /admin/api/security/client-key-reveal (P36).
+func (h *HTTPHandler) security(w http.ResponseWriter, r *http.Request, segments []string) {
+	if len(segments) != 2 {
+		writeError(w, http.StatusNotFound, "not found", "")
+		return
+	}
+	switch segments[1] {
+	case "rotate-master-key":
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
+			return
+		}
+		h.do(w, func() (any, error) { return h.svc.RotateMasterKey(r.Context()) })
+	case "client-key-reveal":
+		switch r.Method {
+		case http.MethodGet:
+			h.do(w, func() (any, error) { return h.svc.ClientKeyReveal(r.Context()) })
+		case http.MethodPut:
+			var body struct {
+				Enabled bool `json:"enabled"`
+			}
+			if err := httpkit.DecodeJSON(r, maxAdminBody, &body); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid JSON body", "")
+				return
+			}
+			h.do(w, func() (any, error) { return h.svc.SetClientKeyReveal(r.Context(), body.Enabled) })
+		default:
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
+		}
+	default:
+		writeError(w, http.StatusNotFound, "not found", "")
 	}
 }

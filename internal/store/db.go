@@ -236,8 +236,10 @@ CREATE TABLE IF NOT EXISTS provider_state (
 
 // Store owns the database connection.
 type Store struct {
-	db       *sql.DB
-	box      *secretbox.Box
+	db  *sql.DB
+	box *secretbox.Box
+	// boxMu guards box swaps during master-key rotation.
+	boxMu    sync.RWMutex
 	degraded bool
 	mu       sync.Mutex
 	now      func() time.Time
@@ -408,6 +410,12 @@ func (s *Store) nowMs() int64 { return s.now().UnixMilli() }
 // boxOrError returns the cipher box, or an error when the store was opened
 // without one (only tests do that).
 func (s *Store) boxOrError() (*secretbox.Box, error) {
+	s.boxMu.RLock()
+	defer s.boxMu.RUnlock()
+	return s.boxOrErrorLocked()
+}
+
+func (s *Store) boxOrErrorLocked() (*secretbox.Box, error) {
 	if s.box == nil {
 		return nil, errors.New("store: no secret box configured")
 	}

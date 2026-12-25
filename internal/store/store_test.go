@@ -9,6 +9,8 @@ import (
 	"github.com/issueye/ada_prune/internal/secretbox"
 )
 
+const fakeSecret = "user_fake0123456789abcdef"
+
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 	box, err := secretbox.FromKey(make([]byte, secretbox.KeySize))
@@ -811,5 +813,146 @@ func TestMigrateBackfillsAllowPrivateUpstream(t *testing.T) {
 	public, err := s.GetProvider(publicID)
 	if err != nil || public.AllowPrivateUpstream {
 		t.Fatalf("public provider allowPrivate = %v, %v; want opted out", public, err)
+	}
+}
+
+// TestRotateMasterKeyReencrypts: after rotation every secret still reads,
+// the old box can no longer decrypt stored ciphertexts, and a corrupt row
+// rolls the whole rotation back.
+func TestRotateMasterKeyReencrypts(t *testing.T) {
+	s := newTestStore(t)
+	providerID := mustProvider(t, s, "p1")
+	credID, err := s.CreateCredential(Credential{ProviderID: providerID, Name: "main",
+		Secret: fakeSecret, Enabled: true})
+	if err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+	created, err := s.CreateClientKey(ClientKey{Name: "ck", Enabled: true})
+	if err != nil {
+		t.Fatalf("CreateClientKey: %v", err)
+	}
+	if _, err := s.PrivacySalt(); err != nil {
+		t.Fatalf("PrivacySalt: %v", err)
+	}
+	var cipherBefore string
+	if err := s.DB().QueryRow(`SELECT secret_cipher FROM credentials WHERE id = ?`, credID).Scan(&cipherBefore); err != nil {
+		t.Fatal(err)
+	}
+
+	newKey, _ := secretbox.GenerateKey()
+	newBox, _ := secretbox.FromKey(newKey)
+	counts, err := s.RotateMasterKey(newBox)
+	if err != nil {
+		t.Fatalf("RotateMasterKey: %v", err)
+	}
+	if counts.Credentials != 1 || counts.ClientKeys != 1 {
+		t.Fatalf("counts = %+v", counts)
+	}
+	cred, err := s.GetCredential(credID, true)
+	if err != nil || cred.Secret != fakeSecret {
+		t.Fatalf("credential after rotation = %+v, %v", cred, err)
+	}
+	if token, err := s.RevealClientKey(created.ID); err != nil || token != created.Token {
+		t.Fatalf("reveal after rotation = %q, %v", token, err)
+	}
+	var cipherAfter string
+	if err := s.DB().QueryRow(`SELECT secret_cipher FROM credentials WHERE id = ?`, credID).Scan(&cipherAfter); err != nil {
+		t.Fatal(err)
+	}
+	if cipherAfter == cipherBefore {
+		t.Fatal("ciphertext unchanged by rotation")
+	}
+	oldBox, _ := secretbox.FromKey(make([]byte, secretbox.KeySize))
+	if _, err := oldBox.Decrypt(cipherAfter, credentialAAD(providerID, "main")); err == nil {
+		t.Fatal("rotated ciphertext still decrypts under the old key")
+	}
+
+	// A corrupt row must roll everything back: the box stays the rotated one
+	// and the good row keeps its ciphertext.
+	if _, err := s.DB().Exec(`INSERT INTO credentials
+		(provider_id, name, secret_cipher, secret_mask, enabled, priority, status, created_at, updated_at)
+		VALUES (?, 'broken', 'v2.not-base64!!', '…', 1, 0, 'active', 0, 0)`, providerID); err != nil {
+		t.Fatal(err)
+	}
+	thirdKey, _ := secretbox.GenerateKey()
+	thirdBox, _ := secretbox.FromKey(thirdKey)
+	if _, err := s.RotateMasterKey(thirdBox); err == nil {
+		t.Fatal("rotation over a corrupt row succeeded")
+	}
+	var cipherFinal string
+	if err := s.DB().QueryRow(`SELECT secret_cipher FROM credentials WHERE id = ?`, credID).Scan(&cipherFinal); err != nil {
+		t.Fatal(err)
+	}
+	if cipherFinal != cipherAfter {
+		t.Fatal("failed rotation rewrote ciphertexts despite rollback")
+	}
+	if cred, err := s.GetCredential(credID, true); err != nil || cred.Secret != fakeSecret {
+		t.Fatalf("credential after failed rotation = %+v, %v", cred, err)
+	}
+}
+
+// TestClientKeyRevealSwitch: disabling erases stored copies and stops new
+// ones; verification by hash keeps working; re-enabling only affects new keys.
+func TestClientKeyRevealSwitch(t *testing.T) {
+	s := newTestStore(t)
+	first, err := s.CreateClientKey(ClientKey{Name: "first", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token, err := s.RevealClientKey(first.ID); err != nil || token != first.Token {
+		t.Fatalf("reveal before disable = %q, %v", token, err)
+	}
+	if err := s.SetClientKeyRevealEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RevealClientKey(first.ID); !errors.Is(err, ErrClientKeyNotRecoverable) {
+		t.Fatalf("reveal after disable = %v, want not recoverable", err)
+	}
+	second, err := s.CreateClientKey(ClientKey{Name: "second", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RevealClientKey(second.ID); !errors.Is(err, ErrClientKeyNotRecoverable) {
+		t.Fatalf("reveal of key minted while disabled = %v", err)
+	}
+	if _, err := s.VerifyClientKey(second.Token); err != nil {
+		t.Fatalf("hash verification broke: %v", err)
+	}
+	if err := s.SetClientKeyRevealEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RevealClientKey(second.ID); !errors.Is(err, ErrClientKeyNotRecoverable) {
+		t.Fatalf("erased copy came back after re-enable: %v", err)
+	}
+	third, err := s.CreateClientKey(ClientKey{Name: "third", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token, err := s.RevealClientKey(third.ID); err != nil || token != third.Token {
+		t.Fatalf("reveal after re-enable = %q, %v", token, err)
+	}
+}
+
+// TestCredentialRenameReencrypts: renaming a credential keeps its secret
+// readable under the new AAD identity.
+func TestCredentialRenameReencrypts(t *testing.T) {
+	s := newTestStore(t)
+	providerID := mustProvider(t, s, "p1")
+	credID, err := s.CreateCredential(Credential{ProviderID: providerID, Name: "main",
+		Secret: fakeSecret, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, err := s.GetCredential(credID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred.Name = "renamed"
+	if err := s.UpdateCredential(*cred, ""); err != nil {
+		t.Fatalf("UpdateCredential rename: %v", err)
+	}
+	got, err := s.GetCredential(credID, true)
+	if err != nil || got.Secret != fakeSecret {
+		t.Fatalf("secret after rename = %+v, %v", got, err)
 	}
 }

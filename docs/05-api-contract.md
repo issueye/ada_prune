@@ -457,6 +457,8 @@ GET/HEAD（最多 5 跳，剥离 `Cookie`），跨主机或非 GET 的 3xx 原�
 | GET | `/admin/api/settings` | 当前设置（密钥类只回 `has*` 布尔） |
 | PUT | `/admin/api/settings` | 保存补丁（返回 `restartRequired` / `ignored`） |
 | POST | `/admin/api/settings/reset` | 恢复默认（保留密钥） |
+| POST | `/admin/api/security/rotate-master-key` | 轮换主密钥并重加密全部密文（P36） |
+| GET/PUT | `/admin/api/security/client-key-reveal` | 客户端密钥「可再次复制」开关（P36） |
 
 > `restartRequired` 覆盖 `host`、`port`、`maxBodyMB`、`maxInflight`、`keepAliveTimeoutMs`：
 > 它们在进程启动时读取，保存后需重启才生效。
@@ -528,6 +530,25 @@ GET/HEAD（最多 5 跳，剥离 `Cookie`），跨主机或非 GET 的 3xx 原�
 ```json
 { "reset": true }
 ```
+
+### 2.10.1 密钥保护（P36）
+
+- 密文格式 `v2.` 前缀：AES-256-GCM 的 AAD 绑定记录身份（凭据 =
+  `credential:<providerId>:<name>`，客户端密钥 = `clientkey:<keyHash>`，
+  占位符盐 = `setting:privacy_placeholder_salt`），密文被搬到另一行无法
+  解开。旧格式（无前缀、无 AAD）仍可解，下次写入/轮换时升级为 v2。
+- 主密钥文件 `.secret.key` 为带魔数头的新格式：Windows 上经 DPAPI
+  （当前用户）包装，非 Windows 为 0600 文件；旧的 32 字节裸文件启动时
+  自动迁移（日志明示）。轮换时先写「新+旧」双钥文件、再事务重加密全部
+  密文、最后只留新钥，任一步崩溃都能用双钥解开；失败整体回滚。
+  `POST /admin/api/security/rotate-master-key` 响应 `{ "rotated": true,
+  "credentials": n, "clientKeys": n }`，不含密钥材料。
+- 客户端密钥「可再次复制」默认开（兼容既有行为）：
+  `PUT /admin/api/security/client-key-reveal` body `{ "enabled": false }`
+  关闭时**立即擦除**全部已存的加密副本，此后新建/轮换只存 SHA-256
+  哈希，`RevealClientKey` 返回不可恢复；重新打开只影响之后新建/轮换
+  的密钥，已擦除的不可逆。GET 返回 `{ "enabled": bool }`。
+- 导出仍不含明文密钥、主密钥与占位符盐。
 
 ### 2.11 运维
 

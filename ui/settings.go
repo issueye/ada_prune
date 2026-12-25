@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -61,7 +62,7 @@ type settingsSection struct {
 // only when the environment pins configuration keys.
 func (s *uiState) settingsSections() []settingsSection {
 	sections := []settingsSection{
-		{"服务", 4}, {"协议", 3}, {"路由", 2}, {"隐私脱敏", 10}, {"小窗", 4}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 2},
+		{"服务", 4}, {"协议", 3}, {"路由", 2}, {"隐私脱敏", 10}, {"小窗", 4}, {"看门狗", 2}, {"日志", 3}, {"上游", 3}, {"数据", 4},
 	}
 	if len(s.settings.EnvPinned) > 0 {
 		sections = append(sections, settingsSection{"环境", len(s.settings.EnvPinned)})
@@ -147,6 +148,7 @@ func (s *uiState) settingsSectionCard(c *gui.Context) {
 			case "数据":
 				s.readOnlyRow(c, "数据目录", s.settings.DataDir)
 				s.readOnlyRow(c, "配置文件", s.settings.ConfigPath)
+				s.securityRows(c)
 			case "环境":
 				for _, key := range s.settings.EnvPinned {
 					gui.Row(c).FillWidth().Padding(6, 0).Gap(spM).AlignItems(gui.Center).Children(func() {
@@ -507,4 +509,97 @@ func boolOnOff(v bool) string {
 		return "启用"
 	}
 	return "停用"
+}
+
+// securityRows renders the P36 key-protection controls in the 数据 section:
+// master-key rotation and the client-key reveal switch. Both act immediately
+// (not part of the settings patch) with inline confirmation, no popups.
+func (s *uiState) securityRows(c *gui.Context) {
+	t := c.Theme()
+	gui.Column(c).FillWidth().Gap(spXS).Children(func() {
+		fieldLabel(c, "主密钥", "加密全部上游密钥与客户端密钥副本；Windows 上由 DPAPI 绑定当前用户。轮换生成新钥并重加密全部密文，失败自动回滚")
+		if !s.masterKeyRotateArmed {
+			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+				if secondaryButton(c, "轮换主密钥").Clicked() {
+					s.masterKeyRotateArmed = true
+					s.masterKeyRotateNote = ""
+				}
+				if s.masterKeyRotateNote != "" {
+					gui.Text(c, s.masterKeyRotateNote).FontSize(fsLabel).
+						TextColor(t.TextMuted).Grow(1)
+				}
+			})
+		} else {
+			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+				gui.Text(c, "确认轮换？全部密文将用新主密钥重加密。").FontSize(fsLabel).Grow(1)
+				if primaryButton(c, "确认轮换").Clicked() {
+					s.runMasterKeyRotate()
+				}
+				if ghostButton(c, "取消").Clicked() {
+					s.masterKeyRotateArmed = false
+				}
+			})
+		}
+	})
+
+	if !s.clientKeyRevealKnown {
+		if view, err := s.app.Admin.ClientKeyReveal(context.Background()); err == nil {
+			s.clientKeyReveal = view.Enabled
+			s.clientKeyRevealKnown = true
+		}
+	}
+	gui.Column(c).FillWidth().Gap(spXS).Children(func() {
+		fieldLabel(c, "客户端密钥可再次复制", "开启时保存加密副本以便在密钥页复制；关闭立即擦除全部副本，之后只存哈希，密钥只能轮换不能找回（不可逆）")
+		if s.clientKeyRevealArmed {
+			gui.Row(c).FillWidth().Gap(spS).AlignItems(gui.Center).Children(func() {
+				gui.Text(c, "确认关闭？已保存的密钥副本将被擦除且不可恢复。").FontSize(fsLabel).Grow(1)
+				if primaryButton(c, "确认关闭").Clicked() {
+					s.runClientKeyReveal(false)
+				}
+				if ghostButton(c, "取消").Clicked() {
+					s.clientKeyRevealArmed = false
+				}
+			})
+			return
+		}
+		checked := s.clientKeyReveal
+		components.Switch(c, &checked, "允许再次复制客户端密钥")
+		if checked != s.clientKeyReveal {
+			if checked {
+				s.runClientKeyReveal(true)
+			} else {
+				s.clientKeyRevealArmed = true
+				s.clientKeyRevealNote = ""
+			}
+		}
+		if s.clientKeyRevealNote != "" {
+			gui.Text(c, s.clientKeyRevealNote).FontSize(fsLabel).TextColor(t.TextMuted)
+		}
+	})
+}
+
+func (s *uiState) runMasterKeyRotate() {
+	s.masterKeyRotateArmed = false
+	result, err := s.app.Admin.RotateMasterKey(context.Background())
+	if err != nil {
+		s.masterKeyRotateNote = "轮换失败: " + err.Error()
+		return
+	}
+	s.masterKeyRotateNote = fmt.Sprintf("已轮换，重加密凭据 %d 条、客户端密钥 %d 条", result.Credentials, result.ClientKeys)
+}
+
+func (s *uiState) runClientKeyReveal(enabled bool) {
+	s.clientKeyRevealArmed = false
+	view, err := s.app.Admin.SetClientKeyReveal(context.Background(), enabled)
+	if err != nil {
+		s.clientKeyRevealNote = "保存失败: " + err.Error()
+		return
+	}
+	s.clientKeyReveal = view.Enabled
+	s.clientKeyRevealKnown = true
+	if enabled {
+		s.clientKeyRevealNote = "已开启，仅对之后新建/轮换的密钥保存副本"
+	} else {
+		s.clientKeyRevealNote = "已关闭，全部密钥副本已擦除"
+	}
 }

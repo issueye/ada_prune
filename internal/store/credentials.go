@@ -12,6 +12,13 @@ import (
 // maskOf is the single place the display form of a secret is decided.
 func maskOf(secret string) string { return secretbox.Mask(secret) }
 
+// credentialAAD binds a credential ciphertext to its row identity
+// (provider + name, the table's unique key), so a ciphertext copied onto
+// another credential does not decrypt (P36).
+func credentialAAD(providerID int64, name string) string {
+	return fmt.Sprintf("credential:%d:%s", providerID, name)
+}
+
 const credentialColumns = `c.id, c.provider_id, p.name, p.kind, c.name, c.secret_cipher, c.secret_mask,
 	c.enabled, c.priority, c.status, c.expires_at, c.last_used_at, c.remark, c.created_at, c.updated_at`
 
@@ -28,7 +35,7 @@ func (s *Store) CreateCredential(c Credential) (int64, error) {
 	if c.Secret == "" {
 		return 0, errors.New("store: credential secret is empty")
 	}
-	cipherText, err := box.Encrypt(c.Secret)
+	cipherText, err := box.Encrypt(c.Secret, credentialAAD(c.ProviderID, c.Name))
 	if err != nil {
 		return 0, fmt.Errorf("store: encrypt secret: %w", err)
 	}
@@ -57,12 +64,21 @@ func (s *Store) CreateCredential(c Credential) (int64, error) {
 // one.
 func (s *Store) UpdateCredential(c Credential, secret string) error {
 	now := s.nowMs()
+	existing, err := s.GetCredential(c.ID, secret == "")
+	if err != nil {
+		return err
+	}
+	if secret == "" && (existing.Name != c.Name || existing.ProviderID != c.ProviderID) {
+		// The AAD binds provider+name: a rename re-encrypts the same secret
+		// under the new identity instead of leaving an undecryptable row.
+		secret = existing.Secret
+	}
 	if secret != "" {
 		box, err := s.boxOrError()
 		if err != nil {
 			return err
 		}
-		cipherText, err := box.Encrypt(secret)
+		cipherText, err := box.Encrypt(secret, credentialAAD(c.ProviderID, c.Name))
 		if err != nil {
 			return fmt.Errorf("store: encrypt secret: %w", err)
 		}
@@ -228,7 +244,7 @@ func scanCredential(sc rowsScanner, withSecret bool, s *Store) (*Credential, err
 		if err != nil {
 			return nil, err
 		}
-		plain, err := box.Decrypt(cipherText)
+		plain, err := box.Decrypt(cipherText, credentialAAD(c.ProviderID, c.Name))
 		if err != nil {
 			return nil, fmt.Errorf("store: decrypt credential %d: %w", c.ID, err)
 		}

@@ -90,10 +90,13 @@ func New(opts Options) (*App, error) {
 	}
 	log := logging.New(logPath, logging.ParseLevel(snap.LogLevel))
 
-	box, err := secretbox.Open(dirs.SecretKey)
+	box, migratedKey, err := secretbox.OpenWithInfo(dirs.SecretKey)
 	if err != nil {
 		log.Close()
 		return nil, err
+	}
+	if migratedKey {
+		log.Info("master key file migrated to the current format (DPAPI-wrapped on Windows)", nil)
 	}
 	st := store.Open(dirs.DB, box)
 	if err := st.Migrate(); err != nil {

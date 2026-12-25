@@ -179,7 +179,8 @@ func (s *Store) RotateClientKey(id int64) (string, error) {
 // ErrClientKeyNotRecoverable.
 func (s *Store) RevealClientKey(id int64) (string, error) {
 	var cipher sql.NullString
-	err := s.db.QueryRow(`SELECT key_encrypted FROM client_keys WHERE id = ?`, id).Scan(&cipher)
+	var keyHash string
+	err := s.db.QueryRow(`SELECT key_encrypted, key_hash FROM client_keys WHERE id = ?`, id).Scan(&cipher, &keyHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -193,25 +194,72 @@ func (s *Store) RevealClientKey(id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	token, err := box.Decrypt(cipher.String)
+	token, err := box.Decrypt(cipher.String, "clientkey:"+keyHash)
 	if err != nil {
 		return "", fmt.Errorf("store: decrypt client key %d: %w", id, err)
 	}
 	return token, nil
 }
 
+// clientKeyAAD binds a client-key ciphertext to the key's hash, so it cannot
+// be transplanted onto another key row (P36).
+func clientKeyAAD(token string) string { return "clientkey:" + hashToken(token) }
+
 // encryptClientKey seals the plaintext with the same box upstream credentials
-// use; verification still runs through the SHA-256 hash.
+// use; verification still runs through the SHA-256 hash. When the operator
+// disabled reveal, no copy is stored at all and the result is empty.
 func (s *Store) encryptClientKey(token string) (string, error) {
+	enabled, err := s.ClientKeyRevealEnabled()
+	if err != nil {
+		return "", err
+	}
+	if !enabled {
+		return "", nil
+	}
 	box, err := s.boxOrError()
 	if err != nil {
 		return "", err
 	}
-	cipherText, err := box.Encrypt(token)
+	cipherText, err := box.Encrypt(token, clientKeyAAD(token))
 	if err != nil {
 		return "", fmt.Errorf("store: encrypt client key: %w", err)
 	}
 	return cipherText, nil
+}
+
+// SettingClientKeyReveal holds "0" when client-key plaintext copies are off.
+const SettingClientKeyReveal = "client_key_reveal_enabled"
+
+// ClientKeyRevealEnabled reports whether a decryptable copy of each client
+// key is kept for the copy action. Default on, for compatibility.
+func (s *Store) ClientKeyRevealEnabled() (bool, error) {
+	raw, err := s.GetSetting(SettingClientKeyReveal)
+	if err != nil {
+		return false, err
+	}
+	return raw != "0", nil
+}
+
+// SetClientKeyRevealEnabled toggles the copy. Disabling erases every stored
+// copy immediately and irreversibly; re-enabling only affects keys minted or
+// rotated afterwards.
+func (s *Store) SetClientKeyRevealEnabled(enabled bool) error {
+	if enabled {
+		return s.SetSetting(SettingClientKeyReveal, "1")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return translateErr(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`UPDATE client_keys SET key_encrypted = NULL WHERE key_encrypted IS NOT NULL`); err != nil {
+		return translateErr(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO settings (key, value) VALUES (?, '0')
+		ON CONFLICT(key) DO UPDATE SET value = '0'`, SettingClientKeyReveal); err != nil {
+		return translateErr(err)
+	}
+	return translateErr(tx.Commit())
 }
 
 // ResetClientKeyUsage zeroes the accumulated quota for a key.
