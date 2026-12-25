@@ -130,14 +130,15 @@ func (c catalog) PinnedCredential() int64 {
 // providerConfig projects a stored provider onto the gateway's view.
 func providerConfig(p store.Provider) gateway.ProviderConfig {
 	return gateway.ProviderConfig{
-		ID:            p.ID,
-		Name:          p.Name,
-		Kind:          gateway.Kind(p.Kind),
-		BaseURL:       p.BaseURL,
-		TimeoutMs:     p.TimeoutMs,
-		ProxyURL:      p.ProxyURL,
-		ExtraHeaders:  p.ExtraHeaders,
-		AdapterConfig: p.AdapterConfig,
+		ID:                   p.ID,
+		Name:                 p.Name,
+		Kind:                 gateway.Kind(p.Kind),
+		BaseURL:              p.BaseURL,
+		TimeoutMs:            p.TimeoutMs,
+		ProxyURL:             p.ProxyURL,
+		AllowPrivateUpstream: p.AllowPrivateUpstream,
+		ExtraHeaders:         p.ExtraHeaders,
+		AdapterConfig:        p.AdapterConfig,
 	}
 }
 

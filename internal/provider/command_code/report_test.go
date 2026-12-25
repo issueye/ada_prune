@@ -43,7 +43,7 @@ func TestReportUsesFullProviderConfig(t *testing.T) {
 	p := gateway.ProviderConfig{
 		ID:      1,
 		Kind:    provider.KindCommandCode,
-		BaseURL: srv.URL,
+		BaseURL: srv.URL, AllowPrivateUpstream: true,
 		AdapterConfig: map[string]any{
 			"fingerprintSalt":    salt,
 			"projectDir":         projectDir,

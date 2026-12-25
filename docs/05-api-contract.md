@@ -143,6 +143,7 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
   "weight": 1,
   "timeoutMs": 0,
   "proxyUrl": "",
+  "allowPrivateUpstream": false,
   "extraHeaders": { "x-custom": "1" },
   "adapterConfig": { "cliMode": "agent", "projectDir": "C:\\Users\\dev\\projects\\app" },
   "remark": ""
@@ -155,7 +156,7 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 {
   "id": 1, "name": "Command Code 主号", "kind": "command_code", "accessMode": "reverse_proxy",
   "baseUrl": "https://api.commandcode.ai", "enabled": true, "weight": 1,
-  "timeoutMs": 0, "proxyUrl": "", "extraHeaders": {}, "adapterConfig": { "cliMode": "agent" },
+  "timeoutMs": 0, "proxyUrl": "", "allowPrivateUpstream": false, "extraHeaders": {}, "adapterConfig": { "cliMode": "agent" },
   "remark": "", "createdAt": 1793500000000, "updatedAt": 1793500000000,
   "credentialCount": 3, "activeCredentialCount": 2, "modelCount": 12, "enabledModelCount": 12,
   "routable": true, "routableReason": "",
@@ -170,6 +171,17 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 
 供应商出参的 `accessMode` 与适配器目录同源（随 kind 派生、只读）；
 创建/更新 body **不接受**该字段，kind 不可变意味着分类也不可变。
+
+`allowPrivateUpstream`（P35，默认 `false`）是供应商级显式开关：为 `false` 时
+上游出网拒绝回环/私网/链路本地地址（域名解析结果一并校验，防 DNS rebinding
+指向内网），BaseURL 字面量为私网地址时创建/更新直接 400；本地模型等确需
+本机/LAN 上游时置 `true`（桌面表单有对应开关）。云元数据地址
+（`169.254.169.254`、`fd00:ec2::254`、`100.100.100.200`、`metadata.google.internal`）
+**恒拒绝**，开关打开也不放行。旧库迁移时，BaseURL 已是私网字面量的既有
+供应商自动置 `true` 保可用，界面上可见、可关。上游重定向只跟随同主机
+GET/HEAD（最多 5 跳，剥离 `Cookie`），跨主机或非 GET 的 3xx 原样返回给
+调用方，鉴权头与自定义 Header 不跨主机发送。probe 的 `detail` 只回状态类
+摘要，不回显上游响应体原文。
 
 `weight` 是供应商级权重（P25 起真正生效）：只在 `weighted` 路由模型里作为
 成员权重的乘数（见 §2.6），不影响 `priority` 路由与普通模型。取值范围

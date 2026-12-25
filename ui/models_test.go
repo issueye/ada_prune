@@ -200,10 +200,11 @@ func TestModelDiscoveryImport(t *testing.T) {
 	state, tt := newTester(t)
 	ctx := context.Background()
 	p, err := state.app.Admin.CreateProvider(ctx, admin.ProviderInput{
-		Name:          "测试上游",
-		Kind:          "openai_compatible",
-		BaseURL:       upstream.URL,
-		AdapterConfig: map[string]any{"protocol": protocolOpenAIChat},
+		Name:                 "测试上游",
+		Kind:                 "openai_compatible",
+		BaseURL:              upstream.URL,
+		AllowPrivateUpstream: boolPtr(true),
+		AdapterConfig:        map[string]any{"protocol": protocolOpenAIChat},
 	})
 	if err != nil {
 		t.Fatalf("create provider: %v", err)

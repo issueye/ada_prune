@@ -179,6 +179,7 @@ func TestDoSendsEnvelopeAndHeaders(t *testing.T) {
 		t.Fatalf("seed report book: %v", err)
 	}
 	in.Provider.BaseURL = srv.URL
+	in.Provider.AllowPrivateUpstream = true
 
 	resp, err := a.Do(context.Background(), in)
 	if err != nil {
@@ -243,6 +244,7 @@ func TestDoReportsQuotaStatusWithoutError(t *testing.T) {
 	a := testAdapter(t)
 	in := sampleInvoke()
 	in.Provider.BaseURL = srv.URL
+	in.Provider.AllowPrivateUpstream = true
 
 	resp, err := a.Do(context.Background(), in)
 	if err != nil {
@@ -299,6 +301,7 @@ func TestProbeUsesModelList(t *testing.T) {
 	a := testAdapter(t)
 	in := sampleInvoke()
 	in.Provider.BaseURL = srv.URL
+	in.Provider.AllowPrivateUpstream = true
 
 	result, err := a.Probe(context.Background(), gateway.ProbeRequest{
 		Provider:   in.Provider,
@@ -321,6 +324,7 @@ func TestDiscoverModelsFallsBackToBuiltin(t *testing.T) {
 	a := testAdapter(t)
 	in := sampleInvoke()
 	in.Provider.BaseURL = srv.URL
+	in.Provider.AllowPrivateUpstream = true
 	// Hybrid mode: a failed upstream call falls back to the embedded list.
 	in.Provider.AdapterConfig = map[string]any{"modelCatalog": CatalogHybrid}
 

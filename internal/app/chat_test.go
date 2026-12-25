@@ -125,9 +125,11 @@ func TestTestChatRunsThroughRelay(t *testing.T) {
 	defer a.Close()
 
 	ctx := context.Background()
+	allowPrivate := true
 	prov, err := a.Admin.CreateProvider(ctx, admin.ProviderInput{
 		Name: "mock", Kind: "openai_compatible", BaseURL: upstream.URL,
-		AdapterConfig: map[string]any{"protocol": "openai_chat"},
+		AllowPrivateUpstream: &allowPrivate,
+		AdapterConfig:        map[string]any{"protocol": "openai_chat"},
 	})
 	if err != nil {
 		t.Fatalf("CreateProvider: %v", err)

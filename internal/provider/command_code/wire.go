@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/provider"
 )
 
 // defaultConnectTimeout bounds dialling. Request lifetimes are long by design
@@ -73,17 +74,21 @@ func traceparent() string {
 // Clients are cached per proxy address so repeated calls share a connection pool.
 func (a *Adapter) httpClient(cfg Config, p gateway.ProviderConfig) *http.Client {
 	proxy := strings.TrimSpace(p.ProxyURL)
-	if proxy == "" {
-		return a.http
+	key := proxy
+	if p.AllowPrivateUpstream {
+		key += "\x00private"
 	}
-
 	a.clients.mu.Lock()
 	defer a.clients.mu.Unlock()
-	if client, ok := a.clients.byProxy[proxy]; ok {
+	if client, ok := a.clients.byProxy[key]; ok {
 		return client
 	}
-	client := a.newClient(proxy, p.TimeoutMs)
-	a.clients.byProxy[proxy] = client
+	base := a.http
+	if proxy != "" {
+		base = a.newClient(proxy, p.TimeoutMs)
+	}
+	client := provider.GuardClient(base, p.AllowPrivateUpstream)
+	a.clients.byProxy[key] = client
 	return client
 }
 

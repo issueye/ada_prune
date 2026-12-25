@@ -31,7 +31,7 @@ func invokeFor(baseURL string) *gateway.InvokeRequest {
 			ID:      1,
 			Name:    "Anthropic",
 			Kind:    provider.KindAnthropic,
-			BaseURL: baseURL,
+			BaseURL: baseURL, AllowPrivateUpstream: true,
 		},
 		Credential: gateway.Credential{ID: 2, Name: "key", Secret: "sk-ant-test"},
 		Model: gateway.ModelRef{
@@ -216,7 +216,7 @@ func TestProbeAcceptsBadRequest(t *testing.T) {
 
 	a := newAdapter(t)
 	result, err := a.Probe(context.Background(), gateway.ProbeRequest{
-		Provider:   gateway.ProviderConfig{BaseURL: srv.URL},
+		Provider:   gateway.ProviderConfig{BaseURL: srv.URL, AllowPrivateUpstream: true},
 		Credential: gateway.Credential{Secret: "sk-ant"},
 		Model:      "claude-test",
 	})
@@ -237,7 +237,7 @@ func TestProbeReportsAuthFailure(t *testing.T) {
 
 	a := newAdapter(t)
 	result, err := a.Probe(context.Background(), gateway.ProbeRequest{
-		Provider:   gateway.ProviderConfig{BaseURL: srv.URL},
+		Provider:   gateway.ProviderConfig{BaseURL: srv.URL, AllowPrivateUpstream: true},
 		Credential: gateway.Credential{Secret: "sk-ant"},
 	})
 	if err != nil {

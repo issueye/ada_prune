@@ -170,6 +170,7 @@ type uiState struct {
 	formSecret         string
 	formHeaders        string
 	formEnabled        bool
+	formAllowPrivate   bool
 	formError          string
 	formCredentialID   int64
 	formCredentialMask string

@@ -174,7 +174,7 @@ func (a *Adapter) Kind() gateway.Kind { return provider.KindOpenAICompatible }
 
 // client returns the HTTP client for a provider, honouring its proxy setting.
 func (a *Adapter) client(p gateway.ProviderConfig) *http.Client {
-	return provider.HTTPClientFor(a.http, p.ProxyURL)
+	return provider.HTTPClientFor(a.http, p)
 }
 
 // Capabilities implements gateway.Adapter.
@@ -280,7 +280,9 @@ func (a *Adapter) Probe(ctx context.Context, in gateway.ProbeRequest) (gateway.P
 		DurationMs: time.Since(started).Milliseconds(),
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		result.Detail = truncate(string(raw), 200)
+		// Never echo the upstream body: it can reflect request data or
+		// internal addresses back into the control plane (P35).
+		result.Detail = fmt.Sprintf("upstream answered %s", resp.Status)
 		return result, nil
 	}
 	var payload struct {
@@ -291,7 +293,7 @@ func (a *Adapter) Probe(ctx context.Context, in gateway.ProbeRequest) (gateway.P
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		// A 2xx that is not JSON still proves reachability.
 		result.OK = true
-		result.Detail = truncate(string(raw), 120)
+		result.Detail = "endpoint reachable (non-JSON answer)"
 		return result, nil
 	}
 	result.OK = true

@@ -169,7 +169,7 @@ func New(opts Options) (*App, error) {
 
 | 表 | 关键字段 | 索引 |
 | :--- | :--- | :--- |
-| `providers` | `id, name, kind, base_url, enabled, weight, timeout_ms, proxy_url, extra_headers, adapter_config, remark, created_at, updated_at` | `uk_name`、`idx_kind`、`idx_enabled` |
+| `providers` | `id, name, kind, base_url, enabled, weight, timeout_ms, proxy_url, allow_private_upstream, extra_headers, adapter_config, remark, created_at, updated_at` | `uk_name`、`idx_kind`、`idx_enabled` |
 | `credentials` | `id, provider_id, name, secret_cipher, secret_mask, enabled, priority, status(active/disabled/exhausted), expires_at, last_used_at, remark, created_at, updated_at` | `idx_provider`、`idx_status`、`uk_provider_name` |
 | `models` | `id, provider_id, display_name, public_name, upstream_name, upstream_protocol, input_price, output_price, cached_input_price, context_window, max_tokens, supports_stream, supports_tools, supports_vision, enabled, sort, remark` | `uk_public_name`、`uk_provider_upstream`、`idx_provider` |
 | `route_models` | `id, name, strategy(priority/weighted), enabled, remark` | `uk_name` |

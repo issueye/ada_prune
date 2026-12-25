@@ -47,7 +47,7 @@ func weightedSocket(t *testing.T, weightA, weightB int) (socket, *upstream, *ups
 
 	member := func(name, url, secret string) int64 {
 		status, provider := adminCall(t, srv, http.MethodPost, "/admin/api/providers", map[string]any{
-			"name": name, "kind": "command_code", "baseUrl": url,
+			"name": name, "kind": "command_code", "baseUrl": url, "allowPrivateUpstream": true,
 		})
 		if status != http.StatusCreated {
 			t.Fatalf("create provider %s: %d %v", name, status, provider)

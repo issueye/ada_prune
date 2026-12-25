@@ -3,12 +3,37 @@ package admin
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/provider"
 	"github.com/issueye/ada_prune/internal/store"
 )
+
+// validateUpstreamHost rejects a BaseURL that points at a cloud metadata
+// endpoint (always) or at a private/loopback literal without the provider's
+// explicit allowPrivateUpstream opt-in (P35). Hostnames are checked again at
+// dial time against their resolved addresses.
+func validateUpstreamHost(baseURL string, allowPrivate bool) error {
+	if baseURL == "" {
+		return nil
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return nil // validateBaseURL already reported malformed URLs
+	}
+	host := u.Hostname()
+	if provider.IsMetadataHost(host) {
+		return FieldError(400, "baseUrl", "baseUrl points at a cloud metadata endpoint, which is never allowed")
+	}
+	if !allowPrivate && provider.IsPrivateHost(host) {
+		return FieldError(400, "allowPrivateUpstream",
+			"baseUrl is a private/loopback address; enable allowPrivateUpstream for local or LAN upstreams")
+	}
+	return nil
+}
 
 // ProviderView is one provider as the control plane returns it.
 type ProviderView struct {
@@ -28,16 +53,18 @@ type ProviderView struct {
 
 // ProviderInput is the create/update payload.
 type ProviderInput struct {
-	Name          string            `json:"name"`
-	Kind          string            `json:"kind"`
-	BaseURL       string            `json:"baseUrl"`
-	Enabled       *bool             `json:"enabled"`
-	Weight        *int              `json:"weight"`
-	TimeoutMs     *int              `json:"timeoutMs"`
-	ProxyURL      string            `json:"proxyUrl"`
-	ExtraHeaders  map[string]string `json:"extraHeaders"`
-	AdapterConfig map[string]any    `json:"adapterConfig"`
-	Remark        string            `json:"remark"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	BaseURL   string `json:"baseUrl"`
+	Enabled   *bool  `json:"enabled"`
+	Weight    *int   `json:"weight"`
+	TimeoutMs *int   `json:"timeoutMs"`
+	ProxyURL  string `json:"proxyUrl"`
+	// AllowPrivateUpstream opts into loopback/private/LAN upstreams.
+	AllowPrivateUpstream *bool             `json:"allowPrivateUpstream"`
+	ExtraHeaders         map[string]string `json:"extraHeaders"`
+	AdapterConfig        map[string]any    `json:"adapterConfig"`
+	Remark               string            `json:"remark"`
 }
 
 // ListProviders returns every provider with routability and adapter metadata.
@@ -158,6 +185,13 @@ func (s *Service) providerFromInput(in ProviderInput, existing *store.Provider) 
 	if existing != nil {
 		p.Enabled = existing.Enabled
 		p.Weight = existing.Weight
+		p.AllowPrivateUpstream = existing.AllowPrivateUpstream
+	}
+	if in.AllowPrivateUpstream != nil {
+		p.AllowPrivateUpstream = *in.AllowPrivateUpstream
+	}
+	if err := validateUpstreamHost(baseURL, p.AllowPrivateUpstream); err != nil {
+		return store.Provider{}, err
 	}
 	if in.Enabled != nil {
 		p.Enabled = *in.Enabled

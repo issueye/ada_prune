@@ -11,8 +11,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,6 +52,7 @@ CREATE TABLE IF NOT EXISTS providers (
   weight         INTEGER NOT NULL DEFAULT 1,
   timeout_ms     INTEGER NOT NULL DEFAULT 0,
   proxy_url      TEXT    NOT NULL DEFAULT '',
+  allow_private_upstream INTEGER NOT NULL DEFAULT 0,
   extra_headers  TEXT    NOT NULL DEFAULT '{}',
   adapter_config TEXT    NOT NULL DEFAULT '{}',
   remark         TEXT    NOT NULL DEFAULT '',
@@ -323,16 +327,35 @@ func (s *Store) Migrate() error {
 	if err := s.ensureColumn("requests", "privacy_summary", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
-	return s.ensureColumn("requests", "warnings", "TEXT NOT NULL DEFAULT ''")
+	if err := s.ensureColumn("requests", "warnings", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	added, err := s.ensureColumnAdded("providers", "allow_private_upstream", "INTEGER NOT NULL DEFAULT 0")
+	if err != nil {
+		return err
+	}
+	if added {
+		// Providers configured before the SSRF guard (P35) that already point
+		// at a private literal keep working: opt them in explicitly, where
+		// the operator can see and revoke it in the form.
+		return s.backfillAllowPrivateUpstream()
+	}
+	return nil
 }
 
 // ensureColumn adds one column when the existing table predates it. table and
 // column are compile-time constants, and ADD COLUMN on a nullable column is
 // instant in SQLite.
 func (s *Store) ensureColumn(table, column, decl string) error {
+	_, err := s.ensureColumnAdded(table, column, decl)
+	return err
+}
+
+// ensureColumnAdded is ensureColumn reporting whether the column was new.
+func (s *Store) ensureColumnAdded(table, column, decl string) (bool, error) {
 	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
-		return fmt.Errorf("store: inspect %s: %w", table, err)
+		return false, fmt.Errorf("store: inspect %s: %w", table, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var present bool
@@ -346,22 +369,22 @@ func (s *Store) ensureColumn(table, column, decl string) error {
 			pk      int
 		)
 		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
-			return fmt.Errorf("store: inspect %s: %w", table, err)
+			return false, fmt.Errorf("store: inspect %s: %w", table, err)
 		}
 		if name == column {
 			present = true
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("store: inspect %s: %w", table, err)
+		return false, fmt.Errorf("store: inspect %s: %w", table, err)
 	}
 	if present {
-		return nil
+		return false, nil
 	}
 	if _, err := s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + decl); err != nil {
-		return fmt.Errorf("store: add %s.%s: %w", table, column, err)
+		return false, fmt.Errorf("store: add %s.%s: %w", table, column, err)
 	}
-	return nil
+	return true, nil
 }
 
 // Degraded reports whether persistence is unavailable.
@@ -429,3 +452,53 @@ func boolToInt(b bool) int {
 }
 
 func intToBool(n int) bool { return n != 0 }
+
+// backfillAllowPrivateUpstream opts pre-P35 providers whose BaseURL already
+// points at a private/loopback literal into the new switch, so an existing
+// local-model setup keeps working and the opt-in is visible in the form.
+func (s *Store) backfillAllowPrivateUpstream() error {
+	rows, err := s.db.Query(`SELECT id, base_url FROM providers WHERE base_url <> ''`)
+	if err != nil {
+		return fmt.Errorf("store: backfill allow_private_upstream: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		var baseURL string
+		if err := rows.Scan(&id, &baseURL); err != nil {
+			return fmt.Errorf("store: backfill allow_private_upstream: %w", err)
+		}
+		if isPrivateBaseURL(baseURL) {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: backfill allow_private_upstream: %w", err)
+	}
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE providers SET allow_private_upstream = 1 WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("store: backfill allow_private_upstream: %w", err)
+		}
+	}
+	return nil
+}
+
+// isPrivateBaseURL reports whether the URL host is localhost or a
+// private/loopback/link-local literal.
+func isPrivateBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsUnspecified()
+}

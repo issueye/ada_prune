@@ -76,7 +76,7 @@ func createProvider(t *testing.T, srv *httptest.Server, upstream string) int64 {
 	status, body := adminCall(t, srv, http.MethodPost, "/admin/api/providers", map[string]any{
 		"name":    "Command Code 主号",
 		"kind":    "command_code",
-		"baseUrl": upstream,
+		"baseUrl": upstream, "allowPrivateUpstream": true,
 		"adapterConfig": map[string]any{
 			"cliMode": "agent",
 		},

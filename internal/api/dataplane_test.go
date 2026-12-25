@@ -151,7 +151,7 @@ func newSocket(t *testing.T, upstreamURL string) socket {
 	status, provider := adminCall(t, srv, http.MethodPost, "/admin/api/providers", map[string]any{
 		"name":    "Command Code",
 		"kind":    "command_code",
-		"baseUrl": upstreamURL,
+		"baseUrl": upstreamURL, "allowPrivateUpstream": true,
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create provider: %d %v", status, provider)
@@ -979,7 +979,7 @@ func newOpenAISocket(t *testing.T, upstreamURL string) socket {
 	status, provider := adminCall(t, srv, http.MethodPost, "/admin/api/providers", map[string]any{
 		"name":    "OpenAI",
 		"kind":    "openai_compatible",
-		"baseUrl": upstreamURL,
+		"baseUrl": upstreamURL, "allowPrivateUpstream": true,
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create provider: %d %v", status, provider)
@@ -1185,7 +1185,7 @@ func TestProviderTimeoutCoversResponseBody(t *testing.T) {
 
 	status, body := adminCall(t, s.server, http.MethodPut,
 		fmt.Sprintf("/admin/api/providers/%d", s.providerID), map[string]any{
-			"name": "Command Code", "baseUrl": up.URL, "timeoutMs": 5000,
+			"name": "Command Code", "baseUrl": up.URL, "timeoutMs": 5000, "allowPrivateUpstream": true,
 		})
 	if status != http.StatusOK {
 		t.Fatalf("update provider: %d %v", status, body)

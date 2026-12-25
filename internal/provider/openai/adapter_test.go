@@ -32,7 +32,7 @@ func invokeFor(baseURL string, path ir.Protocol) *gateway.InvokeRequest {
 			ID:      1,
 			Name:    "OpenAI",
 			Kind:    provider.KindOpenAICompatible,
-			BaseURL: baseURL,
+			BaseURL: baseURL, AllowPrivateUpstream: true,
 		},
 		Credential: gateway.Credential{ID: 2, Name: "key", Secret: "sk-test-0123456789"},
 		Model: gateway.ModelRef{
@@ -208,7 +208,7 @@ func TestProbeReadsModelList(t *testing.T) {
 
 	a := newAdapter(t)
 	result, err := a.Probe(context.Background(), gateway.ProbeRequest{
-		Provider:   gateway.ProviderConfig{BaseURL: srv.URL},
+		Provider:   gateway.ProviderConfig{BaseURL: srv.URL, AllowPrivateUpstream: true},
 		Credential: gateway.Credential{Secret: "sk-test"},
 	})
 	if err != nil {
@@ -228,7 +228,7 @@ func TestProbeReportsFailure(t *testing.T) {
 
 	a := newAdapter(t)
 	result, err := a.Probe(context.Background(), gateway.ProbeRequest{
-		Provider:   gateway.ProviderConfig{BaseURL: srv.URL},
+		Provider:   gateway.ProviderConfig{BaseURL: srv.URL, AllowPrivateUpstream: true},
 		Credential: gateway.Credential{Secret: "sk-test"},
 	})
 	if err != nil {
@@ -237,8 +237,11 @@ func TestProbeReportsFailure(t *testing.T) {
 	if result.OK {
 		t.Fatalf("probe = %+v, want failure", result)
 	}
-	if !strings.Contains(result.Detail, "bad key") {
-		t.Fatalf("detail = %q", result.Detail)
+	if strings.Contains(result.Detail, "bad key") {
+		t.Fatalf("detail echoes the upstream body: %q", result.Detail)
+	}
+	if !strings.Contains(result.Detail, "401") {
+		t.Fatalf("detail = %q, want the status summary", result.Detail)
 	}
 }
 
@@ -250,7 +253,7 @@ func TestDiscoverModels(t *testing.T) {
 
 	a := newAdapter(t)
 	models, err := a.DiscoverModels(context.Background(), gateway.ProbeRequest{
-		Provider:   gateway.ProviderConfig{BaseURL: srv.URL},
+		Provider:   gateway.ProviderConfig{BaseURL: srv.URL, AllowPrivateUpstream: true},
 		Credential: gateway.Credential{Secret: "sk-test"},
 	})
 	if err != nil {

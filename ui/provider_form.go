@@ -115,6 +115,15 @@ func (s *uiState) providerDialog(c *gui.Context) {
 				s.formEnabled = enabled
 			}
 		})
+		allowPrivate := s.formAllowPrivate
+		gui.Row(c).Gap(spS).AlignItems(gui.Center).Children(func() {
+			components.Switch(c, &allowPrivate, "允许本机/LAN 上游（本地模型）")
+			if allowPrivate != s.formAllowPrivate {
+				s.formAllowPrivate = allowPrivate
+			}
+		})
+		gui.Text(c, "关闭时拒绝回环/私网地址（防 SSRF）；云元数据地址恒拒绝。").
+			FontSize(fsLabel).TextColor(t.TextMuted)
 
 		gui.Row(c).FillWidth().Gap(spS).Justify(gui.End).Children(func() {
 			if secondaryButton(c, "取消").Clicked() {

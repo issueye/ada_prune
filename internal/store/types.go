@@ -34,19 +34,22 @@ const (
 // validates it. ExtraHeaders is a JSON object of headers added to every
 // upstream call.
 type Provider struct {
-	ID            int64             `json:"id"`
-	Name          string            `json:"name"`
-	Kind          string            `json:"kind"`
-	BaseURL       string            `json:"baseUrl"`
-	Enabled       bool              `json:"enabled"`
-	Weight        int               `json:"weight"`
-	TimeoutMs     int               `json:"timeoutMs"`
-	ProxyURL      string            `json:"proxyUrl"`
-	ExtraHeaders  map[string]string `json:"extraHeaders"`
-	AdapterConfig map[string]any    `json:"adapterConfig"`
-	Remark        string            `json:"remark"`
-	CreatedAt     int64             `json:"createdAt"`
-	UpdatedAt     int64             `json:"updatedAt"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	BaseURL   string `json:"baseUrl"`
+	Enabled   bool   `json:"enabled"`
+	Weight    int    `json:"weight"`
+	TimeoutMs int    `json:"timeoutMs"`
+	ProxyURL  string `json:"proxyUrl"`
+	// AllowPrivateUpstream permits loopback/private/LAN upstream addresses
+	// for this provider (local model servers); default off.
+	AllowPrivateUpstream bool              `json:"allowPrivateUpstream"`
+	ExtraHeaders         map[string]string `json:"extraHeaders"`
+	AdapterConfig        map[string]any    `json:"adapterConfig"`
+	Remark               string            `json:"remark"`
+	CreatedAt            int64             `json:"createdAt"`
+	UpdatedAt            int64             `json:"updatedAt"`
 
 	// Derived counts filled in by list/detail queries.
 	CredentialCount       int64 `json:"credentialCount"`

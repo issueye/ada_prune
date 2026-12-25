@@ -72,13 +72,17 @@ type Capabilities struct {
 
 // ProviderConfig is the durable provider row, handed to the adapter read-only.
 type ProviderConfig struct {
-	ID           int64
-	Name         string
-	Kind         Kind
-	BaseURL      string
-	TimeoutMs    int
-	ProxyURL     string
-	ExtraHeaders map[string]string
+	ID        int64
+	Name      string
+	Kind      Kind
+	BaseURL   string
+	TimeoutMs int
+	ProxyURL  string
+	// AllowPrivateUpstream opts this provider into loopback/private/LAN
+	// upstream addresses (local model servers). Cloud metadata endpoints
+	// stay blocked either way.
+	AllowPrivateUpstream bool
+	ExtraHeaders         map[string]string
 	// AdapterConfig is the adapter's own JSON blob. The gateway never inspects
 	// it beyond JSON validity.
 	AdapterConfig map[string]any

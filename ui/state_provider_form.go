@@ -124,6 +124,7 @@ func (s *uiState) openNewProvider() {
 	s.formSecret = ""
 	s.formHeaders = ""
 	s.formEnabled = true
+	s.formAllowPrivate = false
 	s.formCredentialID = 0
 	s.formCredentialMask = ""
 	s.formShowSecret, s.formShowProxy, s.formShowHeaders = false, false, false
@@ -153,6 +154,7 @@ func (s *uiState) openEditProvider(index int) {
 	s.formBaseURL = p.BaseURL
 	s.formProxy = p.ProxyURL
 	s.formEnabled = p.Enabled
+	s.formAllowPrivate = p.AllowPrivateUpstream
 	s.formSecret = ""
 	s.formCredentialID = 0
 	s.formCredentialMask = ""
@@ -261,14 +263,16 @@ func (s *uiState) saveProviderForm() {
 	}
 
 	enabled := s.formEnabled
+	allowPrivate := s.formAllowPrivate
 	input := admin.ProviderInput{
-		Name:          name,
-		Kind:          kind,
-		BaseURL:       baseURL,
-		Enabled:       &enabled,
-		ProxyURL:      proxy,
-		ExtraHeaders:  headers,
-		AdapterConfig: adapterConfig,
+		Name:                 name,
+		Kind:                 kind,
+		BaseURL:              baseURL,
+		Enabled:              &enabled,
+		ProxyURL:             proxy,
+		AllowPrivateUpstream: &allowPrivate,
+		ExtraHeaders:         headers,
+		AdapterConfig:        adapterConfig,
 	}
 
 	secret := strings.TrimSpace(s.formSecret)

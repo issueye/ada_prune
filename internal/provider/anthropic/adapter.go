@@ -149,7 +149,7 @@ func (a *Adapter) Kind() gateway.Kind { return provider.KindAnthropic }
 
 // client returns the HTTP client for a provider, honouring its proxy setting.
 func (a *Adapter) client(p gateway.ProviderConfig) *http.Client {
-	return provider.HTTPClientFor(a.http, p.ProxyURL)
+	return provider.HTTPClientFor(a.http, p)
 }
 
 // Capabilities implements gateway.Adapter.
@@ -251,7 +251,7 @@ func (a *Adapter) Probe(ctx context.Context, in gateway.ProbeRequest) (gateway.P
 			Detail: truncate(err.Error(), 200)}, nil
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 
 	result := gateway.ProbeResult{Status: resp.StatusCode, DurationMs: time.Since(started).Milliseconds()}
 	switch {
@@ -262,9 +262,10 @@ func (a *Adapter) Probe(ctx context.Context, in gateway.ProbeRequest) (gateway.P
 		// A 400 means the credential was accepted and the request shape was
 		// understood; only the payload was wrong. That is still a valid probe.
 		result.OK = true
-		result.Detail = truncate(string(body), 200)
+		result.Detail = "messages endpoint reachable (payload rejected)"
 	default:
-		result.Detail = truncate(string(body), 200)
+		// Never echo the upstream body into the control plane (P35).
+		result.Detail = fmt.Sprintf("upstream answered %s", resp.Status)
 	}
 	return result, nil
 }

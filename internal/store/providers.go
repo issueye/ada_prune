@@ -7,7 +7,7 @@ import (
 	"fmt"
 )
 
-const providerColumns = `id, name, kind, base_url, enabled, weight, timeout_ms, proxy_url,
+const providerColumns = `id, name, kind, base_url, enabled, weight, timeout_ms, proxy_url, allow_private_upstream,
 	extra_headers, adapter_config, remark, created_at, updated_at`
 
 // CreateProvider inserts a provider and returns its id.
@@ -25,10 +25,10 @@ func (s *Store) CreateProvider(p Provider) (int64, error) {
 	}
 	now := s.nowMs()
 	res, err := s.db.Exec(`INSERT INTO providers
-		(name, kind, base_url, enabled, weight, timeout_ms, proxy_url, extra_headers, adapter_config, remark, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(name, kind, base_url, enabled, weight, timeout_ms, proxy_url, allow_private_upstream, extra_headers, adapter_config, remark, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.Name, p.Kind, p.BaseURL, boolToInt(p.Enabled), p.Weight, p.TimeoutMs,
-		p.ProxyURL, headers, adapter, p.Remark, now, now)
+		p.ProxyURL, boolToInt(p.AllowPrivateUpstream), headers, adapter, p.Remark, now, now)
 	if err != nil {
 		return 0, translateErr(err)
 	}
@@ -55,11 +55,11 @@ func (s *Store) UpdateProvider(p Provider) error {
 	// kind is deliberately not updatable: it selects the adapter, and changing
 	// it would leave credentials and models pointing at a different protocol.
 	res, err := s.db.Exec(`UPDATE providers SET
-		name = ?, base_url = ?, enabled = ?, weight = ?, timeout_ms = ?, proxy_url = ?,
+		name = ?, base_url = ?, enabled = ?, weight = ?, timeout_ms = ?, proxy_url = ?, allow_private_upstream = ?,
 		extra_headers = ?, adapter_config = ?, remark = ?, updated_at = ?
 		WHERE id = ?`,
 		p.Name, p.BaseURL, boolToInt(p.Enabled), p.Weight, p.TimeoutMs, p.ProxyURL,
-		headers, adapter, p.Remark, s.nowMs(), p.ID)
+		boolToInt(p.AllowPrivateUpstream), headers, adapter, p.Remark, s.nowMs(), p.ID)
 	if err != nil {
 		return translateErr(err)
 	}
@@ -174,7 +174,7 @@ func scanProvider(sc rowsScanner) (*Provider, error) {
 	p := &Provider{}
 	var headers, adapter string
 	if err := sc.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.Enabled, &p.Weight,
-		&p.TimeoutMs, &p.ProxyURL, &headers, &adapter, &p.Remark,
+		&p.TimeoutMs, &p.ProxyURL, &p.AllowPrivateUpstream, &headers, &adapter, &p.Remark,
 		&p.CreatedAt, &p.UpdatedAt, &p.CredentialCount, &p.ActiveCredentialCount,
 		&p.ModelCount, &p.EnabledModelCount); err != nil {
 		return nil, err

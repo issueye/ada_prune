@@ -782,3 +782,34 @@ func TestRequestWarningsRoundTrip(t *testing.T) {
 		t.Fatalf("rows = %+v", page.Rows)
 	}
 }
+
+// TestMigrateBackfillsAllowPrivateUpstream: a pre-P35 provider pointing at a
+// LAN literal is opted in by migration; a public one stays opted out.
+func TestMigrateBackfillsAllowPrivateUpstream(t *testing.T) {
+	s := newTestStore(t)
+	localID, err := s.CreateProvider(Provider{Name: "local", Kind: "openai_compatible",
+		BaseURL: "http://192.168.1.10:11434", Enabled: true, Weight: 1})
+	if err != nil {
+		t.Fatalf("CreateProvider local: %v", err)
+	}
+	publicID, err := s.CreateProvider(Provider{Name: "public", Kind: "openai_compatible",
+		BaseURL: "https://api.example.com", Enabled: true, Weight: 1})
+	if err != nil {
+		t.Fatalf("CreateProvider public: %v", err)
+	}
+	// Simulate the old schema, then migrate.
+	if _, err := s.DB().Exec(`ALTER TABLE providers DROP COLUMN allow_private_upstream`); err != nil {
+		t.Fatalf("simulate an old schema: %v", err)
+	}
+	if err := s.Migrate(); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	local, err := s.GetProvider(localID)
+	if err != nil || !local.AllowPrivateUpstream {
+		t.Fatalf("local provider allowPrivate = %v, %v; want opted in", local, err)
+	}
+	public, err := s.GetProvider(publicID)
+	if err != nil || public.AllowPrivateUpstream {
+		t.Fatalf("public provider allowPrivate = %v, %v; want opted out", public, err)
+	}
+}

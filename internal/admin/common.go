@@ -88,14 +88,15 @@ func parseProtocol(field, raw string) (ir.Protocol, error) {
 // providerConfigOf projects a stored provider onto the adapter-facing config.
 func providerConfigOf(p store.Provider) gateway.ProviderConfig {
 	return gateway.ProviderConfig{
-		ID:            p.ID,
-		Name:          p.Name,
-		Kind:          gateway.Kind(p.Kind),
-		BaseURL:       p.BaseURL,
-		TimeoutMs:     p.TimeoutMs,
-		ProxyURL:      p.ProxyURL,
-		ExtraHeaders:  p.ExtraHeaders,
-		AdapterConfig: p.AdapterConfig,
+		ID:                   p.ID,
+		Name:                 p.Name,
+		Kind:                 gateway.Kind(p.Kind),
+		BaseURL:              p.BaseURL,
+		TimeoutMs:            p.TimeoutMs,
+		ProxyURL:             p.ProxyURL,
+		AllowPrivateUpstream: p.AllowPrivateUpstream,
+		ExtraHeaders:         p.ExtraHeaders,
+		AdapterConfig:        p.AdapterConfig,
 	}
 }
 
