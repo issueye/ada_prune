@@ -36,7 +36,10 @@ type anthropicRequest struct {
 		Type string `json:"type"`
 		Name string `json:"name"`
 	} `json:"tool_choice"`
-	Thinking json.RawMessage `json:"thinking"`
+	Thinking     json.RawMessage `json:"thinking"`
+	OutputConfig *struct {
+		Format json.RawMessage `json:"format"`
+	} `json:"output_config"`
 }
 
 type anthropicMessage struct {
@@ -96,6 +99,9 @@ func (anthropicCodec) DecodeRequest(body []byte) (*ir.ChatRequest, error) {
 	}
 	if len(raw.Thinking) > 0 && string(raw.Thinking) != "null" {
 		req.Metadata["thinking"] = json.RawMessage(raw.Thinking)
+	}
+	if raw.OutputConfig != nil {
+		decodeResponseFormat(req, raw.OutputConfig.Format, false)
 	}
 
 	if blocks, err := decodeAnthropicContent(raw.System); err != nil {
@@ -248,6 +254,11 @@ type anthropicToolOut struct {
 
 // EncodeRequest implements Codec.
 func (anthropicCodec) EncodeRequest(req *ir.ChatRequest) ([]byte, error) {
+	if req.ResponseFormat.Constrained() {
+		// The relay's capability check refuses this before an upstream
+		// call; a direct codec conversion still must not drop it silently.
+		req.Warn("response format " + req.ResponseFormat.Type + " has no anthropic equivalent and was dropped")
+	}
 	maxTokens := anthropicDefaultMaxTokens
 	if req.MaxTokens != nil && *req.MaxTokens > 0 {
 		maxTokens = *req.MaxTokens

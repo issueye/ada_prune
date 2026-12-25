@@ -36,6 +36,9 @@ type responsesRequest struct {
 	} `json:"reasoning"`
 	Metadata       map[string]string `json:"metadata"`
 	PromptCacheKey string            `json:"prompt_cache_key"`
+	Text           *struct {
+		Format json.RawMessage `json:"format"`
+	} `json:"text"`
 }
 
 type responsesTool struct {
@@ -104,6 +107,9 @@ func (openAIResponsesCodec) DecodeRequest(body []byte) (*ir.ChatRequest, error) 
 	}
 	if raw.PromptCacheKey != "" {
 		req.Metadata["prompt_cache_key"] = raw.PromptCacheKey
+	}
+	if raw.Text != nil {
+		decodeResponseFormat(req, raw.Text.Format, false)
 	}
 
 	if blocks, err := decodeResponsesContent(raw.Instructions, false); err != nil {
@@ -294,6 +300,7 @@ type responsesRequestOut struct {
 	ParallelToolCalls *bool              `json:"parallel_tool_calls,omitempty"`
 	Reasoning         map[string]any     `json:"reasoning,omitempty"`
 	PromptCacheKey    string             `json:"prompt_cache_key,omitempty"`
+	Text              map[string]any     `json:"text,omitempty"`
 }
 
 type responsesItemOut struct {
@@ -330,6 +337,9 @@ func (openAIResponsesCodec) EncodeRequest(req *ir.ChatRequest) ([]byte, error) {
 	}
 	if parallel, ok := req.Metadata["parallel_tool_calls"].(bool); ok {
 		out.ParallelToolCalls = &parallel
+	}
+	if format := encodeFlatResponseFormat(req.ResponseFormat); format != nil {
+		out.Text = map[string]any{"format": format}
 	}
 
 	for _, m := range req.Messages {

@@ -178,7 +178,8 @@ CREATE TABLE IF NOT EXISTS requests (
   finish_reason       TEXT    NOT NULL DEFAULT '',
   error_type          TEXT    NOT NULL DEFAULT '',
   client_disconnected INTEGER NOT NULL DEFAULT 0,
-  privacy_summary     TEXT    NOT NULL DEFAULT ''
+  privacy_summary     TEXT    NOT NULL DEFAULT '',
+  warnings            TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(ts);
 CREATE INDEX IF NOT EXISTS idx_requests_provider ON requests(provider_id);
@@ -319,7 +320,10 @@ func (s *Store) Migrate() error {
 	if err := s.ensureColumn("client_keys", "key_encrypted", "TEXT"); err != nil {
 		return err
 	}
-	return s.ensureColumn("requests", "privacy_summary", "TEXT NOT NULL DEFAULT ''")
+	if err := s.ensureColumn("requests", "privacy_summary", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	return s.ensureColumn("requests", "warnings", "TEXT NOT NULL DEFAULT ''")
 }
 
 // ensureColumn adds one column when the existing table predates it. table and

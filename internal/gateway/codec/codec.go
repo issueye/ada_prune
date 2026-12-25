@@ -236,3 +236,104 @@ func textOf(blocks []ir.Block) string {
 	}
 	return out
 }
+
+// ---- response format (structured output, P34) ----
+
+// wireResponseFormat is the flat shape Responses text.format and Anthropic
+// output_config.format share; Chat nests the schema fields under json_schema.
+type wireResponseFormat struct {
+	Type        string         `json:"type"`
+	Name        string         `json:"name,omitempty"`
+	Description string         `json:"description,omitempty"`
+	Schema      map[string]any `json:"schema,omitempty"`
+	Strict      *bool          `json:"strict,omitempty"`
+}
+
+// decodeResponseFormat parses one format object into the IR. An unknown type
+// is dropped with a warning on req, never silently.
+func decodeResponseFormat(req *ir.ChatRequest, raw json.RawMessage, nested bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return
+	}
+	var wire wireResponseFormat
+	if nested {
+		var chat struct {
+			Type       string              `json:"type"`
+			JSONSchema *wireResponseFormat `json:"json_schema"`
+		}
+		if err := json.Unmarshal(raw, &chat); err != nil {
+			req.Warn("response_format was not understood and was dropped")
+			return
+		}
+		wire.Type = chat.Type
+		if chat.JSONSchema != nil {
+			wire.Name = chat.JSONSchema.Name
+			wire.Description = chat.JSONSchema.Description
+			wire.Schema = chat.JSONSchema.Schema
+			wire.Strict = chat.JSONSchema.Strict
+		}
+	} else if err := json.Unmarshal(raw, &wire); err != nil {
+		req.Warn("response format was not understood and was dropped")
+		return
+	}
+	switch wire.Type {
+	case "text", "json_object", "json_schema":
+		req.ResponseFormat = &ir.ResponseFormat{
+			Type: wire.Type, Name: wire.Name, Description: wire.Description,
+			Schema: wire.Schema, Strict: wire.Strict,
+		}
+	case "":
+		// An empty object constrains nothing.
+	default:
+		req.Warn("unsupported response format type " + wire.Type + " was dropped")
+	}
+}
+
+// encodeChatResponseFormat renders the IR format in Chat's nested shape.
+func encodeChatResponseFormat(f *ir.ResponseFormat) any {
+	if f == nil {
+		return nil
+	}
+	out := map[string]any{"type": f.Type}
+	if f.Type == "json_schema" {
+		schema := map[string]any{}
+		if f.Name != "" {
+			schema["name"] = f.Name
+		}
+		if f.Description != "" {
+			schema["description"] = f.Description
+		}
+		if f.Schema != nil {
+			schema["schema"] = f.Schema
+		}
+		if f.Strict != nil {
+			schema["strict"] = *f.Strict
+		}
+		out["json_schema"] = schema
+	}
+	return out
+}
+
+// encodeFlatResponseFormat renders the IR format in the flat shape Responses
+// text.format uses.
+func encodeFlatResponseFormat(f *ir.ResponseFormat) any {
+	if f == nil {
+		return nil
+	}
+	out := map[string]any{"type": f.Type}
+	if f.Type == "json_schema" {
+		if f.Name != "" {
+			out["name"] = f.Name
+		}
+		if f.Description != "" {
+			out["description"] = f.Description
+		}
+		if f.Schema != nil {
+			out["schema"] = f.Schema
+		}
+		if f.Strict != nil {
+			out["strict"] = *f.Strict
+		}
+	}
+	return out
+}

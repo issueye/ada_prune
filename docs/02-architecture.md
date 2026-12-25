@@ -176,7 +176,7 @@ func New(opts Options) (*App, error) {
 | `route_model_members` | `id, route_model_id, model_id, priority, weight, enabled` | `idx_route_model` |
 | `client_keys` | `id, name, key_hash, key_prefix, key_encrypted, enabled, allowed_models_json, allowed_ips, quota_tokens, quota_used, expires_at, last_used_at, remark` | `uk_key_hash`、`idx_enabled` |
 | `endpoints` | `id, name, path, inbound_protocol, target_type(model/route_model), target_id, auth_required, rate_per_min, timeout_ms, enabled, remark` | `uk_path` |
-| `requests` | `id, ts, endpoint, inbound_protocol, provider_id, provider_kind, model, client_key_id, credential_id, status_code, stream, duration_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, cost, finish_reason, error_type, client_disconnected, privacy_summary` | `idx_ts`、`idx_provider`、`idx_model`、`idx_client_key` |
+| `requests` | `id, ts, endpoint, inbound_protocol, provider_id, provider_kind, model, client_key_id, credential_id, status_code, stream, duration_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, cost, finish_reason, error_type, client_disconnected, privacy_summary, warnings` | `idx_ts`、`idx_provider`、`idx_model`、`idx_client_key` |
 | `request_attempts` | `id, request_id, seq, provider_id, provider_name, model, credential_id, outcome, error_type, status_code, duration_ms, sticky, rotated` | `idx_request`；`request_id` 外键级联删除 |
 | `usage_daily` | `day, provider_id, model, client_key_id, requests, input_tokens, output_tokens, cached_tokens, cost` | `pk(day, provider_id, model, client_key_id)` |
 | `settings` | `key, value` | `pk_key`（运行时 KV：路由 pin 等） |

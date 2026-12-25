@@ -180,11 +180,12 @@ func (a *Adapter) client(p gateway.ProviderConfig) *http.Client {
 // Capabilities implements gateway.Adapter.
 func (a *Adapter) Capabilities() gateway.Capabilities {
 	return gateway.Capabilities{
-		Stream:         true,
-		Tools:          true,
-		Vision:         true,
-		ModelDiscovery: true,
-		Quota:          true,
+		Stream:           true,
+		Tools:            true,
+		Vision:           true,
+		StructuredOutput: true,
+		ModelDiscovery:   true,
+		Quota:            true,
 	}
 }
 

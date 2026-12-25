@@ -52,6 +52,10 @@ type Capabilities struct {
 	Tools bool `json:"tools"`
 	// Vision: the upstream accepts images.
 	Vision bool `json:"vision"`
+	// StructuredOutput: the upstream honours a response-format constraint
+	// (json_object / json_schema). Without it the relay refuses such
+	// requests with 400 instead of silently answering free-form.
+	StructuredOutput bool `json:"structuredOutput"`
 	// ModelDiscovery: DiscoverModels is implemented.
 	ModelDiscovery bool `json:"modelDiscovery"`
 	// AccountUsage: AccountUsage is implemented.

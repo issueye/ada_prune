@@ -92,6 +92,8 @@ type Record struct {
 	// counts), empty when redaction was off or nothing matched. It never
 	// carries originals or placeholders.
 	PrivacySummary string
+	// Warnings is the conversion-degradation detail of this call (P34).
+	Warnings []string
 	// Attempts is the per-upstream-try detail of this call, in order.
 	// Empty when the call never reached an upstream.
 	Attempts []Attempt

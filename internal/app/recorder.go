@@ -90,6 +90,7 @@ func (r *recorder) write(rec gateway.Record) {
 		ErrorType:          rec.ErrorType,
 		ClientDisconnected: rec.ClientDisconnected,
 		PrivacySummary:     rec.PrivacySummary,
+		Warnings:           rec.Warnings,
 	}
 	if rec.ProviderID > 0 {
 		id := rec.ProviderID

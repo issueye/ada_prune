@@ -762,3 +762,23 @@ func TestRequestPrivacySummaryRoundTrip(t *testing.T) {
 		t.Errorf("privacy audit = %+v", audit)
 	}
 }
+
+// P34: conversion warnings round-trip through the requests table.
+func TestRequestWarningsRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.InsertRequest(RequestRecord{
+		TS: 1_793_500_000_000, Endpoint: "/v1/chat/completions",
+		InboundProtocol: "openai_chat", Model: "m1", StatusCode: 200,
+		Warnings: []string{"a tool definition had no name and was dropped"},
+	}); err != nil {
+		t.Fatalf("InsertRequest: %v", err)
+	}
+	page, err := s.ListRequests(LogsFilter{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListRequests: %v", err)
+	}
+	if len(page.Rows) != 1 || len(page.Rows[0].Warnings) != 1 ||
+		page.Rows[0].Warnings[0] != "a tool definition had no name and was dropped" {
+		t.Fatalf("rows = %+v", page.Rows)
+	}
+}

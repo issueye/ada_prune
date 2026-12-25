@@ -348,6 +348,14 @@ func (s *uiState) logDetailSections(c *gui.Context, r store.RequestRow) {
 		s.infoRow(c, "审计", privacySummaryText(r.Privacy.Action, r.Privacy.Hits))
 	}
 
+	if len(r.Warnings) > 0 {
+		gui.Divider(c)
+		sectionKicker(c, fmt.Sprintf("转换降级 · %d", len(r.Warnings)))
+		for _, warning := range r.Warnings {
+			s.infoRow(c, "告警", warning)
+		}
+	}
+
 	gui.Divider(c)
 
 	// The time line: first token and completion against the whole duration.

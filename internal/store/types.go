@@ -214,6 +214,9 @@ type RequestRecord struct {
 	// PrivacySummary is the JSON audit summary, empty when redaction was
 	// off or nothing matched.
 	PrivacySummary string
+	// Warnings is the conversion-degradation detail (P34), stored as a
+	// JSON array in the warnings column.
+	Warnings []string
 	// Attempts is the per-upstream-try detail, written in the same
 	// transaction as the request row.
 	Attempts []RequestAttempt
@@ -266,10 +269,14 @@ type RequestRow struct {
 	// Privacy is the redaction audit, present only when the request had
 	// hits. The raw column stays unexported.
 	Privacy *PrivacySummary `json:"privacy,omitempty"`
+	// Warnings is the conversion-degradation detail (P34), present only
+	// when the request had any. The raw column stays unexported.
+	Warnings []string `json:"warnings,omitempty"`
 	// Attempts is the per-try detail, empty for requests that never
 	// reached an upstream and for rows written before attempts existed.
 	Attempts       []RequestAttempt `json:"attempts"`
 	privacySummary string
+	warningsJSON   string
 }
 
 // ComputeTokensPerSecond is one request's generation speed in output
@@ -295,6 +302,12 @@ func (r *RequestRow) derive() {
 		var summary PrivacySummary
 		if err := json.Unmarshal([]byte(r.privacySummary), &summary); err == nil && len(summary.Hits) > 0 {
 			r.Privacy = &summary
+		}
+	}
+	if r.warningsJSON != "" {
+		var warnings []string
+		if err := json.Unmarshal([]byte(r.warningsJSON), &warnings); err == nil && len(warnings) > 0 {
+			r.Warnings = warnings
 		}
 	}
 }

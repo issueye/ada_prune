@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -12,6 +13,12 @@ func (s *Store) InsertRequest(r RequestRecord) error {
 	if s.db == nil {
 		return errNoDatabase
 	}
+	warningsJSON := ""
+	if len(r.Warnings) > 0 {
+		if raw, err := json.Marshal(r.Warnings); err == nil {
+			warningsJSON = string(raw)
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return translateErr(err)
@@ -21,11 +28,11 @@ func (s *Store) InsertRequest(r RequestRecord) error {
 	res, err := tx.Exec(`INSERT INTO requests
 		(ts, endpoint, inbound_protocol, provider_id, provider_kind, model, client_key_id, credential_id,
 		 status_code, stream, duration_ms, ttft_ms, input_tokens, output_tokens, cached_tokens, cost,
-		 finish_reason, error_type, client_disconnected, privacy_summary)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 finish_reason, error_type, client_disconnected, privacy_summary, warnings)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.TS, r.Endpoint, r.InboundProtocol, r.ProviderID, r.ProviderKind, r.Model, r.ClientKeyID, r.CredentialID,
 		r.StatusCode, boolToInt(r.Stream), r.DurationMs, r.TTFTMs, r.InputTokens, r.OutputTokens, r.CachedTokens,
-		r.Cost, r.FinishReason, r.ErrorType, boolToInt(r.ClientDisconnected), r.PrivacySummary)
+		r.Cost, r.FinishReason, r.ErrorType, boolToInt(r.ClientDisconnected), r.PrivacySummary, warningsJSON)
 	if err != nil {
 		return translateErr(err)
 	}
@@ -169,7 +176,7 @@ func (s *Store) ListRequests(f LogsFilter) (LogsPage, error) {
 	query := `SELECT r.id, r.ts, r.endpoint, r.inbound_protocol, r.provider_id, r.provider_kind,
 			p.name, r.model, r.client_key_id, k.name, r.credential_id, r.status_code, r.stream,
 			r.duration_ms, r.ttft_ms, r.input_tokens, r.output_tokens, r.cached_tokens, r.cost,
-			r.finish_reason, r.error_type, r.client_disconnected, r.privacy_summary
+			r.finish_reason, r.error_type, r.client_disconnected, r.privacy_summary, r.warnings
 		FROM requests r
 		LEFT JOIN providers p ON p.id = r.provider_id
 		LEFT JOIN client_keys k ON k.id = r.client_key_id
@@ -186,7 +193,7 @@ func (s *Store) ListRequests(f LogsFilter) (LogsPage, error) {
 		if err := rows.Scan(&r.ID, &r.TS, &r.Endpoint, &r.InboundProtocol, &r.ProviderID, &r.ProviderKind,
 			&r.ProviderName, &r.Model, &r.ClientKeyID, &r.ClientKeyName, &r.CredentialID, &r.StatusCode,
 			&r.Stream, &r.DurationMs, &r.TTFTMs, &r.InputTokens, &r.OutputTokens, &r.CachedTokens, &r.Cost,
-			&r.FinishReason, &r.ErrorType, &r.ClientDisconnected, &r.privacySummary); err != nil {
+			&r.FinishReason, &r.ErrorType, &r.ClientDisconnected, &r.privacySummary, &r.warningsJSON); err != nil {
 			return LogsPage{}, fmt.Errorf("store: scan request: %w", err)
 		}
 		r.derive()
@@ -206,7 +213,7 @@ func (s *Store) GetRequest(id int64) (*RequestRow, error) {
 	row := s.db.QueryRow(`SELECT r.id, r.ts, r.endpoint, r.inbound_protocol, r.provider_id, r.provider_kind,
 			p.name, r.model, r.client_key_id, k.name, r.credential_id, r.status_code, r.stream,
 			r.duration_ms, r.ttft_ms, r.input_tokens, r.output_tokens, r.cached_tokens, r.cost,
-			r.finish_reason, r.error_type, r.client_disconnected, r.privacy_summary
+			r.finish_reason, r.error_type, r.client_disconnected, r.privacy_summary, r.warnings
 		FROM requests r
 		LEFT JOIN providers p ON p.id = r.provider_id
 		LEFT JOIN client_keys k ON k.id = r.client_key_id
@@ -215,7 +222,7 @@ func (s *Store) GetRequest(id int64) (*RequestRow, error) {
 	if err := row.Scan(&r.ID, &r.TS, &r.Endpoint, &r.InboundProtocol, &r.ProviderID, &r.ProviderKind,
 		&r.ProviderName, &r.Model, &r.ClientKeyID, &r.ClientKeyName, &r.CredentialID, &r.StatusCode,
 		&r.Stream, &r.DurationMs, &r.TTFTMs, &r.InputTokens, &r.OutputTokens, &r.CachedTokens, &r.Cost,
-		&r.FinishReason, &r.ErrorType, &r.ClientDisconnected, &r.privacySummary); err != nil {
+		&r.FinishReason, &r.ErrorType, &r.ClientDisconnected, &r.privacySummary, &r.warningsJSON); err != nil {
 		return nil, translateErr(err)
 	}
 	r.derive()

@@ -84,8 +84,9 @@ type ChatRequest struct {
     MaxTokens   *int
     Stop        []string
     Stream      bool
+    ResponseFormat *ResponseFormat // 结构化输出约束（P34，见 §8.1）
     Metadata    map[string]any // 供应商扩展（尽力透传）
-    Warnings    []string       // 降级告警（不回传给下游，只落日志/测试台）
+    Warnings    []string       // 降级告警（响应头 X-Prune-Warnings + 请求日志 warnings）
 }
 
 type Role string // user | assistant | tool
@@ -437,10 +438,25 @@ CC 恒流式，非流式请求由网关聚合：
 | Chat → Anthropic，无 `max_tokens` | 填 4096，warning |
 | Anthropic `stop_reason=tool_use` → Chat 无工具定义 | warning，照常输出 `tool_calls` |
 | Responses `stop` 序列 → Chat | 忽略，warning |
-| Chat `response_format` / Responses `text.format` | **上游不支持时不静默丢弃**：在开流前 400 并带 `param`，让客户端走提示词降级 |
+| Chat `response_format` / Responses `text.format` / Anthropic `output_config.format` | 进 IR `ResponseFormat` 并在 OpenAI 两协议间互转写出（§8.1）；上游适配器不支持结构化输出时开流前 400 带 `param`，不静默丢弃 |
 | Anthropic `temperature > 1` | 截断到 1，warning |
 | 未知 finish_reason | 原样透传（不折叠成 `stop`） |
 | 图片 URL 无法访问 | 原样透传，由上游报错 |
+
+### 8.1 字段保真矩阵（P34）
+
+| 字段 | Chat 入 | Responses 入 | Anthropic 入 | Chat 出 | Responses 出 | Anthropic 出 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `response_format` / `text.format` / `output_config.format` | ✅ IR | ✅ IR | ✅ IR（`json_schema`） | ✅ 写出 | ✅ `text.format` | ⚠️ 无等价字段：能力检查 400（适配器未声明结构化输出），codec 直转记 warning |
+| `reasoning_effort` / `reasoning.effort` | ✅ Metadata | ✅ Metadata | — | ✅ | ✅ | 丢弃（thinking 另行透传） |
+| `parallel_tool_calls` | ✅ Metadata | ✅ Metadata | — | ✅ | ✅ | 丢弃 |
+| `prompt_cache_key` | ✅ Metadata | ✅ Metadata | — | ✅ | ✅ | 转 cache 断点（§7.2） |
+| `thinking` | — | — | ✅ Metadata | 丢弃 | 丢弃 | ✅ 原样 |
+| 未知 `response_format.type` | warning 并丢弃（不静默） | 同左 | 同左 | — | — | — |
+
+`warnings[]` 的出口（P34）：数据面响应头 `X-Prune-Warnings`（条数 + 首条摘要，
+截断）与请求日志行 `warnings` 数组（全文，见 05 §2.9）。降级不再只有代码里
+的注释知道。
 
 ## 9. 测试矩阵
 

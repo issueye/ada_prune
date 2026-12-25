@@ -123,9 +123,7 @@ func (openAIChatCodec) DecodeRequest(body []byte) (*ir.ChatRequest, error) {
 	if raw.ReasoningEffort != nil && *raw.ReasoningEffort != "" {
 		req.Metadata["reasoning_effort"] = *raw.ReasoningEffort
 	}
-	if len(raw.ResponseFormat) > 0 && string(raw.ResponseFormat) != "null" {
-		req.Metadata["response_format"] = json.RawMessage(raw.ResponseFormat)
-	}
+	decodeResponseFormat(req, raw.ResponseFormat, true)
 
 	for _, m := range raw.Messages {
 		switch m.Role {
@@ -310,6 +308,7 @@ type chatRequestOut struct {
 	ReasoningEffort   string            `json:"reasoning_effort,omitempty"`
 	PromptCacheKey    string            `json:"prompt_cache_key,omitempty"`
 	StreamOptions     *chatStreamOption `json:"stream_options,omitempty"`
+	ResponseFormat    any               `json:"response_format,omitempty"`
 }
 
 type chatStreamOption struct {
@@ -363,6 +362,7 @@ func (openAIChatCodec) EncodeRequest(req *ir.ChatRequest) ([]byte, error) {
 	if parallel, ok := req.Metadata["parallel_tool_calls"].(bool); ok {
 		out.ParallelToolCalls = &parallel
 	}
+	out.ResponseFormat = encodeChatResponseFormat(req.ResponseFormat)
 
 	if system := textOf(req.System); system != "" {
 		out.Messages = append(out.Messages, chatMessageOut{Role: "system", Content: system})

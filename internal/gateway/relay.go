@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -142,6 +143,9 @@ type CallRequest struct {
 	// privacySummary is filled in by Call once redaction has run; record
 	// copies it into every Record this call files.
 	privacySummary string
+	// warnings points at the decoded request's warning slice so record can
+	// file the final list; set by Call right after decoding.
+	warnings *[]string
 	// attempts collects the per-try detail invoke appends and the
 	// write-back paths amend; record copies it into the Record. A
 	// pointer, because CallRequest travels by value.
@@ -199,6 +203,10 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 		r.writeError(w, in.Inbound, InvalidRequest("", err.Error()))
 		return false
 	}
+	in.warnings = &req.Warnings
+	if len(req.Warnings) > 0 {
+		w.Header().Set("X-Prune-Warnings", warningsHeader(req.Warnings))
+	}
 	// The body's prompt_cache_key is a session clue too: clients that
 	// set it for prompt caching are exactly the ones affinity helps,
 	// and they rarely also send a session header.
@@ -232,7 +240,7 @@ func (r *Relay) Call(ctx context.Context, in CallRequest) bool {
 
 	// Capability checks happen before any upstream call: paying for a request the
 	// adapter cannot honour would be worse than refusing it.
-	if problem := capabilityProblem(req, route); problem != nil {
+	if problem := capabilityProblem(req, route, in.Inbound); problem != nil {
 		r.writeError(w, in.Inbound, problem)
 		return false
 	}
@@ -1140,6 +1148,9 @@ func (r *Relay) record(in CallRequest, route *Route, credential Credential, rec 
 		return
 	}
 	rec.PrivacySummary = in.privacySummary
+	if in.warnings != nil && len(*in.warnings) > 0 {
+		rec.Warnings = append([]string(nil), (*in.warnings)...)
+	}
 	rec.Endpoint = in.Endpoint
 	rec.InProtocol = in.Inbound
 	rec.ClientKeyID = in.ClientKeyID
@@ -1160,8 +1171,15 @@ func (r *Relay) record(in CallRequest, route *Route, credential Credential, rec 
 
 // capabilityProblem refuses a request the adapter cannot serve before spending an
 // upstream call.
-func capabilityProblem(req *ir.ChatRequest, route *Route) *ClientError {
+func capabilityProblem(req *ir.ChatRequest, route *Route, inbound ir.Protocol) *ClientError {
 	caps := route.Adapter.Capabilities()
+	if req.ResponseFormat.Constrained() && !caps.StructuredOutput {
+		param := "response_format"
+		if inbound == ir.ProtoOpenAIResponses {
+			param = "text.format"
+		}
+		return InvalidRequest(param, "the selected model does not support structured output ("+req.ResponseFormat.Type+")")
+	}
 	if req.Stream && !caps.Stream {
 		return InvalidRequest("stream", "the selected model does not support streaming")
 	}
@@ -1260,4 +1278,22 @@ func readLimited(r io.Reader, n int64) string {
 		return string(raw)
 	}
 	return string(raw)
+}
+
+// warningsHeader renders conversion warnings for the X-Prune-Warnings
+// response header: a count plus the first warning, truncated. The full
+// list lands in the request log.
+func warningsHeader(warnings []string) string {
+	first := warnings[0]
+	if len(first) > 200 {
+		first = first[:200]
+	}
+	// Header values must stay printable ASCII.
+	first = strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7e {
+			return -1
+		}
+		return r
+	}, first)
+	return fmt.Sprintf("%d; %s", len(warnings), first)
 }

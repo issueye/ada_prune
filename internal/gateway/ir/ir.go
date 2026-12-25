@@ -207,11 +207,34 @@ type ChatRequest struct {
 	MaxTokens   *int
 	Stop        []string
 	Stream      bool
+	// ResponseFormat is the structured-output constraint, when the client
+	// asked for one. It is a first-class field, not Metadata: dropping it
+	// silently changes what the model returns (P34).
+	ResponseFormat *ResponseFormat
 	// Metadata carries vendor extensions that do not fit the model above.
 	Metadata map[string]any
-	// Warnings records lossy conversions. It is for the log and the test bench,
-	// never sent to the client.
+	// Warnings records lossy conversions. The relay surfaces them in the
+	// X-Prune-Warnings response header and the request log; the response
+	// body itself stays protocol-pure.
 	Warnings []string
+}
+
+// ResponseFormat constrains the model's output shape. Type is "text"
+// (unconstrained), "json_object" or "json_schema"; the schema fields apply
+// to json_schema only.
+type ResponseFormat struct {
+	Type        string
+	Name        string
+	Description string
+	Schema      map[string]any
+	Strict      *bool
+}
+
+// Constrained reports whether the format actually constrains output, so an
+// upstream without structured-output support must refuse rather than
+// silently answer free-form.
+func (f *ResponseFormat) Constrained() bool {
+	return f != nil && (f.Type == "json_object" || f.Type == "json_schema")
 }
 
 // Warn appends one conversion warning.

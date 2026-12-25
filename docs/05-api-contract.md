@@ -39,7 +39,7 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 
 - **成功**：按入站协议返回官方响应体（`application/json` 或 `text/event-stream`），不包响应包；
 - **失败**：各协议自己的错误体（`{"error":{"message","type","code?"}}`），HTTP 状态按 [03 §8](03-provider-adapter.md)；
-- 响应头回填：`X-Request-ID`、`X-Adapter-Kind`、`X-Provider`、`X-Model`、`X-Usage-Tokens`（非流式）。
+- 响应头回填：`X-Request-ID`、`X-Adapter-Kind`、`X-Provider`、`X-Model`、`X-Usage-Tokens`（非流式）；转换降级时另有 `X-Prune-Warnings`（P34）。
 
 ### 1.3 鉴权
 
@@ -396,6 +396,7 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
   "tokensPerSecond": 78.07, "cost": 0.0009, "estimated": false,
   "finishReason": "stop", "errorType": null, "clientDisconnected": false,
   "privacy": { "action": "redact", "hits": { "email": 1, "common_secret": 2 } },
+  "warnings": ["a tool definition had no name and was dropped"],
   "attempts": [
     { "seq": 1, "providerId": 1, "providerName": "Command Code 主号",
       "model": "deepseek/deepseek-v4-flash", "credentialId": 2,
@@ -411,6 +412,10 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 `privacy` 是隐私脱敏审计摘要（P24）：仅当该请求开启了脱敏且有命中时出现，
 `action` 为 `redact|block|warn`，`hits` 为每类命中次数。**绝不包含原文、
 占位符或映射关系**；未开启或零命中时该字段缺省。
+
+`warnings`（P34）是该请求的转换降级告警全文数组，仅当有告警时出现；
+与数据面响应头 `X-Prune-Warnings` 同源。告警只描述字段级降级，
+不含请求正文与密钥。
 
 `attempts`（P25）是该请求每次上游尝试的明细，按 `seq` 升序；没有打到
 上游的请求（隐私拦截等）与 P25 之前的旧日志为空数组。每条含供应商
@@ -571,6 +576,7 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 | 入 | `X-Request-ID` | 可选，缺省生成 |
 | 出 | `X-Request-ID` / `X-Provider` / `X-Model` | 回填 |
 | 出 | `X-Usage-Tokens` | 非流式时 `{in,out,cached}` 简写 |
+| 出 | `X-Prune-Warnings` | 仅当转换有降级告警时出现：`<条数>; <首条摘要>`（截断 200 字符）；全文见请求日志 `warnings` |
 
 ### 3.4 `GET /v1/models`
 
