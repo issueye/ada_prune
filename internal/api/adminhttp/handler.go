@@ -3,6 +3,7 @@ package adminhttp
 import (
 	"crypto/subtle"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,30 +23,62 @@ const maxAdminBody = 2 << 20
 type HTTPHandler struct {
 	svc   *admin.Service
 	token string
+	// allowedHosts holds extra Host names (the explicitly configured listen
+	// host) beyond loopback/localhost, lower-cased without a port.
+	allowedHosts map[string]bool
 }
 
 // NewHTTPHandler returns the admin HTTP adapter. An empty token disables
-// authentication, which is the loopback default.
-func NewHTTPHandler(svc *admin.Service, token string) *HTTPHandler {
-	return &HTTPHandler{svc: svc, token: token}
+// authentication, which is the loopback default. allowedHosts names the
+// explicitly configured listen host, if any; loopback addresses and
+// localhost are always allowed. Wildcard listen hosts (0.0.0.0, ::) are
+// ignored: they name no Host a browser would send.
+func NewHTTPHandler(svc *admin.Service, token string, allowedHosts ...string) *HTTPHandler {
+	h := &HTTPHandler{svc: svc, token: token, allowedHosts: map[string]bool{}}
+	for _, host := range allowedHosts {
+		host = strings.ToLower(strings.TrimSpace(strings.Trim(host, "[]")))
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			continue
+		}
+		h.allowedHosts[host] = true
+	}
+	return h
 }
 
 // ServeHTTP dispatches one management call.
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Token authentication comes first: it is CSRF-immune on its own, so a
-	// request without a valid token never reaches the origin check.
+	// Host allowlist first (DNS rebinding guard): a hostile name that
+	// resolves to this machine still sends its own Host, and Origin then
+	// matches Host, so same-origin checks alone cannot stop it. Only
+	// loopback, localhost and the explicitly configured listen host pass.
+	// A request carrying a valid admin token is exempt: a cross-site page
+	// cannot set the Authorization header, so the token is its own guard
+	// and LAN access by another name keeps working.
+	if !h.hostAllowed(r.Host) && !h.tokenValid(r) {
+		writeError(w, http.StatusForbidden, "host not allowed", "")
+		return
+	}
 	if !h.tokenOK(r) {
 		writeError(w, http.StatusUnauthorized, "admin token required", "")
 		return
 	}
-	// Cross-site writes are rejected by comparing Origin with this server's own
-	// Host. curl, the desktop page and same-origin LAN pages send none or a
-	// matching one.
-	if origin := r.Header.Get("Origin"); origin != "" && r.Method != http.MethodGet && r.Method != http.MethodHead {
-		if !sameOrigin(origin, r.Host) {
-			writeError(w, http.StatusForbidden, "cross-origin write rejected", "")
-			return
-		}
+	// Fetch metadata: cross-site browser requests never belong here, and
+	// same-site (a sibling subdomain) writes are rejected too. Non-browser
+	// clients send no Sec-Fetch-Site and are unaffected.
+	switch site := r.Header.Get("Sec-Fetch-Site"); {
+	case site == "cross-site":
+		writeError(w, http.StatusForbidden, "cross-site request rejected", "")
+		return
+	case site == "same-site" && r.Method != http.MethodGet && r.Method != http.MethodHead:
+		writeError(w, http.StatusForbidden, "cross-site write rejected", "")
+		return
+	}
+	// Cross-origin requests are rejected for every method, reads included:
+	// the admin API serves no CORS, so a foreign Origin has no legitimate
+	// use. curl and the desktop page send none or a matching one.
+	if origin := r.Header.Get("Origin"); origin != "" && !sameOrigin(origin, r.Host) {
+		writeError(w, http.StatusForbidden, "cross-origin request rejected", "")
+		return
 	}
 
 	path := strings.TrimPrefix(r.URL.Path, "/admin/api")
@@ -780,18 +813,46 @@ func methodNotAllowed() error {
 	return &admin.Error{Status: http.StatusMethodNotAllowed, Message: "method not allowed"}
 }
 
+// tokenOK reports whether the request may proceed: always when no token is
+// configured, otherwise only with a matching bearer token.
 func (h *HTTPHandler) tokenOK(r *http.Request) bool {
+	return h.token == "" || h.tokenValid(r)
+}
+
+// tokenValid reports whether the request carries the configured admin token
+// in its Authorization header. URL query tokens are not accepted: they leak
+// into logs and browser history.
+func (h *HTTPHandler) tokenValid(r *http.Request) bool {
 	if h.token == "" {
+		return false
+	}
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") {
+		return false
+	}
+	given := strings.TrimPrefix(auth, "Bearer ")
+	return subtle.ConstantTimeCompare([]byte(given), []byte(h.token)) == 1
+}
+
+// hostAllowed reports whether a Host header value names this machine: a
+// loopback address, localhost (including *.localhost, which resolvers map
+// to loopback), or the explicitly configured listen host.
+func (h *HTTPHandler) hostAllowed(hostport string) bool {
+	host := hostport
+	if name, _, err := net.SplitHostPort(hostport); err == nil {
+		host = name
+	}
+	host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
-	given := ""
-	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		given = strings.TrimPrefix(auth, "Bearer ")
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
 	}
-	if given == "" {
-		given = r.URL.Query().Get("token")
-	}
-	return subtle.ConstantTimeCompare([]byte(given), []byte(h.token)) == 1
+	return h.allowedHosts[host]
 }
 
 func sameOrigin(origin, host string) bool {

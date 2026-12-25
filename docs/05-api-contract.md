@@ -45,11 +45,12 @@ HTTP 状态：`400 / 401 / 403 / 404 / 409 / 500`。
 
 | 面 | 凭据 | 免鉴权 |
 | :--- | :--- | :--- |
-| 控制面 `/admin/api/*` | `Authorization: Bearer <PRUNE_ADMIN_TOKEN>` 或 `?token=` | 未设 token 时全放行，但仅限回环监听；非回环监听且未设 token 时服务拒绝启动 |
+| 控制面 `/admin/api/*` | `Authorization: Bearer <PRUNE_ADMIN_TOKEN>`（仅请求头，URL 参数不接受） | 未设 token 时放行，但仅限回环监听且 `Host` 在白名单内；非回环监听且未设 token 时服务拒绝启动 |
 | 数据面 `/v1/*` | `Authorization: Bearer sk-prune-*` 或 `x-api-key` | `endpoint.auth_required=false` 或 `allowAnonymous=true` |
 
-- 控制面写操作（非 GET/HEAD）校验 `Origin` 与 `Host` 同源；
-- token 比较使用常数时间比较；
+- 控制面所有请求校验 `Host` 白名单：回环地址、`localhost`（含 `*.localhost`）或显式配置的监听主机名/IP；不在白名单且未携带有效 token 的请求返回 403（防 DNS rebinding：恶意域名解析到本机时 `Origin` 与 `Host` 仍同源，只有白名单能拦）。携带有效 token 的请求不受白名单限制（跨站页面无法伪造 `Authorization` 头）；
+- 控制面请求校验 `Origin` 与 `Host` 同源（所有方法，含 GET/HEAD）；`Sec-Fetch-Site: cross-site` 一律拒绝，写操作另拒绝 `same-site`；
+- token 只接受 `Authorization: Bearer` 请求头，不接受 URL 参数（避免进日志/历史记录）；比较使用常数时间比较；
 - 数据面 Key 校验顺序：**格式 → hash 命中 → 启用 → 未过期 → IP 白名单 → 模型许可 → 额度**；
   任一步失败统一返回，不泄漏具体失败点（除 429 额度外）。
 

@@ -98,7 +98,7 @@
 ## 7. 安全红线
 
 - 禁止把任何密钥写入日志、错误消息、HTTP 响应、金标准文件；
-- 管理写操作必须校验同源 `Origin`；`PRUNE_ADMIN_TOKEN` 比较必须常数时间；
+- 管理面必须校验 `Host` 白名单（回环/`localhost`/显式配置监听名，防 DNS rebinding）与同源 `Origin`/`Sec-Fetch-Site`；`PRUNE_ADMIN_TOKEN` 只接受请求头、比较必须常数时间；
 - 非回环监听且未设 `PRUNE_ADMIN_TOKEN` 时必须拒绝启动（按实际绑定地址判断）；设了令牌的非回环监听启动日志必须告警；
 - 上传/导入类接口必须有大小上限；
 - 依赖新增需说明理由（本项目坚持「单二进制、纯 Go、无 CGO」）。

@@ -172,10 +172,10 @@ func TestAdminRequiresTokenWhenConfigured(t *testing.T) {
 		t.Fatalf("right token: status = %d, want 200", resp.StatusCode)
 	}
 
-	// The query parameter form exists for browsers that cannot set headers.
+	// URL query tokens are not accepted (P32): they leak into logs and history.
 	resp, _ = get(t, srv, "/admin/api/overview?token=s3cret", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("query token: status = %d, want 200", resp.StatusCode)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("query token: status = %d, want 401", resp.StatusCode)
 	}
 }
 
@@ -240,5 +240,130 @@ func TestDataFilesAreCreated(t *testing.T) {
 		if _, err := os.Stat(dir + string(os.PathSeparator) + name); err != nil {
 			t.Fatalf("%s was not created: %v", name, err)
 		}
+	}
+}
+
+// TestAdminRejectsDNSRebinding covers P32: a hostile name resolving to this
+// machine sends its own Host with a matching Origin, so only the Host
+// allowlist can stop it. Reads and writes alike must be refused when no
+// admin token is configured.
+func TestAdminRejectsDNSRebinding(t *testing.T) {
+	_, srv := newServer(t, app.Options{})
+
+	for _, tc := range []struct{ name, method, host, origin string }{
+		{"rebinding read", http.MethodGet, "evil.example:3050", "http://evil.example:3050"},
+		{"rebinding write", http.MethodPut, "evil.example:3050", "http://evil.example:3050"},
+		{"foreign host no origin", http.MethodGet, "192.168.1.9:3050", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body io.Reader
+			path := "/admin/api/overview"
+			if tc.method == http.MethodPut {
+				body = strings.NewReader(`{"logLevel":"warn"}`)
+				path = "/admin/api/settings"
+			}
+			req, err := http.NewRequest(tc.method, srv.URL+path, body)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			req.Host = tc.host
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.method, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", resp.StatusCode)
+			}
+		})
+	}
+
+	// Loopback spellings and localhost stay allowed.
+	for _, host := range []string{"127.0.0.1:3050", "localhost:3050", "app.localhost:3050", "[::1]:3050"} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/admin/api/overview", nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Host = host
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("GET host %s: %v", host, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("host %s: status = %d, want 200", host, resp.StatusCode)
+		}
+	}
+}
+
+// TestAdminFetchMetadataAndOriginReads covers the P32 Sec-Fetch-Site and
+// cross-origin-read guards.
+func TestAdminFetchMetadataAndOriginReads(t *testing.T) {
+	_, srv := newServer(t, app.Options{})
+
+	for _, tc := range []struct {
+		name, method, path, header, value string
+		want                              int
+	}{
+		{"cross-site read", http.MethodGet, "/admin/api/overview", "Sec-Fetch-Site", "cross-site", http.StatusForbidden},
+		{"cross-site write", http.MethodPut, "/admin/api/settings", "Sec-Fetch-Site", "cross-site", http.StatusForbidden},
+		{"same-site write", http.MethodPut, "/admin/api/settings", "Sec-Fetch-Site", "same-site", http.StatusForbidden},
+		{"same-origin write", http.MethodPut, "/admin/api/settings", "Sec-Fetch-Site", "same-origin", http.StatusOK},
+		{"cross-origin read", http.MethodGet, "/admin/api/overview", "Origin", "http://evil.example", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body io.Reader
+			if tc.method == http.MethodPut {
+				body = strings.NewReader(`{"logLevel":"info"}`)
+			}
+			req, err := http.NewRequest(tc.method, srv.URL+tc.path, body)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			req.Header.Set(tc.header, tc.value)
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.method, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+}
+
+// TestAdminTokenExemptsHostAllowlist: with a token configured, a valid
+// bearer token may reach the admin API under another Host name (LAN access);
+// without it the allowlist still applies.
+func TestAdminTokenExemptsHostAllowlist(t *testing.T) {
+	_, srv := newServer(t, app.Options{AdminToken: "s3cret"})
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/admin/api/overview", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Host = "nas.lan:3050"
+	req.Header.Set("Authorization", "Bearer s3cret")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid token foreign host: status = %d, want 200", resp.StatusCode)
+	}
+
+	req.Header.Del("Authorization")
+	resp, err = srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("no token foreign host: status = %d, want 403", resp.StatusCode)
 	}
 }

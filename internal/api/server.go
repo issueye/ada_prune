@@ -51,9 +51,16 @@ type Server struct {
 
 // New builds the server.
 func New(o Options) *Server {
+	// The configured listen host joins the admin Host allowlist (contract
+	// §1.3); loopback/localhost are always allowed. Host changes need a
+	// restart, so the startup snapshot is the right value.
+	var allowedHosts []string
+	if o.Cfg != nil {
+		allowedHosts = append(allowedHosts, o.Cfg.Get().Host)
+	}
 	return &Server{
 		o:         o,
-		adminHTTP: adminhttp.NewHTTPHandler(o.Admin, o.AdminToken),
+		adminHTTP: adminhttp.NewHTTPHandler(o.Admin, o.AdminToken, allowedHosts...),
 		endpoints: ratelimit.New(time.Minute),
 	}
 }
