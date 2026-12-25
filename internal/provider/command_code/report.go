@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/gateway"
 )
 
 // Reporting cadence. The upstream expects a credential to announce its device

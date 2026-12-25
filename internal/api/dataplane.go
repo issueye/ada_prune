@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway"
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
-	"github.com/learningdog1/ada_prune/internal/httpkit"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/httpkit"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // builtinRoutes maps the three fixed paths to their inbound protocol.

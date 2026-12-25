@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // TestUsageSharesTop8PlusOther: ten models rank by tokens, the tail merges

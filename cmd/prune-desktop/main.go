@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/learningdog1/ada_prune/ui"
+	"github.com/issueye/ada_prune/ui"
 )
 
 func main() {

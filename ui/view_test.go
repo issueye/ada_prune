@@ -5,8 +5,8 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/app"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/app"
 )
 
 // newTester boots a real app on a temp directory and gives a headless tester for

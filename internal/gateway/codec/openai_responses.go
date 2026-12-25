@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
 )
 
 func init() { register(openAIResponsesCodec{}) }

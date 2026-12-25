@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 func (s *uiState) setCredentialStatus(index int, status string) {

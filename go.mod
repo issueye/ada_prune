@@ -1,4 +1,4 @@
-module github.com/learningdog1/ada_prune
+module github.com/issueye/ada_prune
 
 go 1.27.3
 

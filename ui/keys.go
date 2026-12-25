@@ -5,7 +5,7 @@ import (
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/store"
 	components "github.com/oneo-me/onevra/source/components"
 )
 

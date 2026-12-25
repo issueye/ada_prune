@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // openRouteForm starts a new route model. Every model starts unselected so the

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/app"
+	"github.com/issueye/ada_prune/internal/app"
 )
 
 // postWithHeaders is postJSON with extra request headers, for session

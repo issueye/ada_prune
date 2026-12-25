@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/gateway"
 	components "github.com/oneo-me/onevra/source/components"
 )
 

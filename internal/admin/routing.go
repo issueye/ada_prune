@@ -3,7 +3,7 @@ package admin
 import (
 	"encoding/json"
 
-	"github.com/learningdog1/ada_prune/internal/config"
+	"github.com/issueye/ada_prune/internal/config"
 )
 
 // validateRoutingPatch checks a settings patch's routing object before

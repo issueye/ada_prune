@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/admin"
 	components "github.com/oneo-me/onevra/source/components"
 )
 

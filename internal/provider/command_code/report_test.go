@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/gateway"
-	"github.com/learningdog1/ada_prune/internal/logging"
-	"github.com/learningdog1/ada_prune/internal/provider"
+	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/provider"
 )
 
 // TestReportUsesFullProviderConfig pins the fix for a stripped ProviderConfig:

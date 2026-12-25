@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
 )
 
 // Kind identifies an adapter implementation. It is the value stored in

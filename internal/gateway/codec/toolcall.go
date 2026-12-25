@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
 )
 
 // Tool call ids are load-bearing downstream: a client records the id it was

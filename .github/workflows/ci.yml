@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then echo "gofmt needed:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: red-line grep (gateway stays provider-neutral)
+        run: |
+          if grep -rniE 'command_code|command-code|commandcode|cliMode|threadId|zdr|envelope|lifecycle-events' internal/gateway/; then
+            echo "provider-private terms leaked into internal/gateway"; exit 1
+          fi
+      - name: go test
+        run: go test ./... -count=1
+
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Race detector needs cgo; scoped to the concurrency-heavy packages
+      # (relay/router and the HTTP surface) to keep CI time bounded.
+      - name: go test -race (gateway + api)
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./internal/gateway/... ./internal/api/ -count=1
+
+  vuln:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

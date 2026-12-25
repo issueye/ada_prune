@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway"
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
 )
 
 // ChatMessage is one turn of the desktop's test conversation.

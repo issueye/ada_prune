@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/codec"
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
-	"github.com/learningdog1/ada_prune/internal/gateway/privacy"
-	"github.com/learningdog1/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/gateway/codec"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/gateway/privacy"
+	"github.com/issueye/ada_prune/internal/logging"
 )
 
 // Limits bounds one data-plane call.

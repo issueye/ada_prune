@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
 )
 
 var testSalt = []byte("test-salt-0123456789abcdef012345")

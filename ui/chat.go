@@ -8,8 +8,8 @@ import (
 	gui "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/store"
 	components "github.com/oneo-me/onevra/source/components"
 	chatui "github.com/oneo-me/onevra/source/components/chat"
 )

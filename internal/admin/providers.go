@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // ProviderView is one provider as the control plane returns it.

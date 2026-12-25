@@ -13,13 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/config"
-	"github.com/learningdog1/ada_prune/internal/logging"
-	"github.com/learningdog1/ada_prune/internal/paths"
-	"github.com/learningdog1/ada_prune/internal/provider"
-	"github.com/learningdog1/ada_prune/internal/secretbox"
-	"github.com/learningdog1/ada_prune/internal/store"
-	"github.com/learningdog1/ada_prune/internal/version"
+	"github.com/issueye/ada_prune/internal/config"
+	"github.com/issueye/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/paths"
+	"github.com/issueye/ada_prune/internal/provider"
+	"github.com/issueye/ada_prune/internal/secretbox"
+	"github.com/issueye/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/version"
 )
 
 // Error carries an HTTP status so the transport adapter can answer correctly.

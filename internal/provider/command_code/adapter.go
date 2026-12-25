@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway"
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
-	"github.com/learningdog1/ada_prune/internal/logging"
-	"github.com/learningdog1/ada_prune/internal/provider"
+	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/provider"
 )
 
 // Adapter implements gateway.Adapter for the Command Code subscription upstream.

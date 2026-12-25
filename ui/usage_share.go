@@ -5,7 +5,7 @@ import (
 	"sort"
 
 	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // usageShare is one slice of a share chart: a model or provider, its token

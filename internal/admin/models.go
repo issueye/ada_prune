@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // ModelView is one model with its routability.

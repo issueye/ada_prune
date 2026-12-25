@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
-	"github.com/learningdog1/ada_prune/internal/gateway/privacy"
-	"github.com/learningdog1/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/gateway/privacy"
+	"github.com/issueye/ada_prune/internal/logging"
 )
 
 // echoAdapter is a fake upstream that records what it was sent and echoes

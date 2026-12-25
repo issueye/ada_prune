@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/app"
+	"github.com/issueye/ada_prune/internal/app"
 )
 
 func postAdminJSON(t *testing.T, url, body string) (int, []byte) {

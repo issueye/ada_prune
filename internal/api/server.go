@@ -15,15 +15,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/api/adminhttp"
-	"github.com/learningdog1/ada_prune/internal/config"
-	"github.com/learningdog1/ada_prune/internal/gateway"
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
-	"github.com/learningdog1/ada_prune/internal/httpkit"
-	"github.com/learningdog1/ada_prune/internal/logging"
-	"github.com/learningdog1/ada_prune/internal/ratelimit"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/api/adminhttp"
+	"github.com/issueye/ada_prune/internal/config"
+	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/httpkit"
+	"github.com/issueye/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/ratelimit"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // Options configures the server.

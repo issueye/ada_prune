@@ -80,7 +80,7 @@
 
 ## 5. 命名与风格
 
-- 模块名 `github.com/learningdog1/ada_prune`；包名短小写；
+- 模块名 `github.com/issueye/ada_prune`；包名短小写；
 - 文件名用下划线分段（`openai_chat.go`、`page_providers.go`）；
 - 错误值用 `errors.New`/`fmt.Errorf("...: %w")`，对外的错误消息**英文且稳定**（客户端可匹配）；
 - 导出符号必须有注释，首句以符号名开头；

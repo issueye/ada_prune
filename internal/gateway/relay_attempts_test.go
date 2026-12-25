@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
-	"github.com/learningdog1/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/logging"
 )
 
 // scriptedAdapter answers per credential from a script: a status code,

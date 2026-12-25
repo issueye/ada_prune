@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/admin"
 )
 
 // TestRedactProxyURL pins the detail panel's proxy rendering: the password

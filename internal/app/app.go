@@ -14,21 +14,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/api"
-	"github.com/learningdog1/ada_prune/internal/config"
-	"github.com/learningdog1/ada_prune/internal/gateway"
-	"github.com/learningdog1/ada_prune/internal/gateway/privacy"
-	"github.com/learningdog1/ada_prune/internal/logging"
-	"github.com/learningdog1/ada_prune/internal/paths"
-	"github.com/learningdog1/ada_prune/internal/provider"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/api"
+	"github.com/issueye/ada_prune/internal/config"
+	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/gateway/privacy"
+	"github.com/issueye/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/paths"
+	"github.com/issueye/ada_prune/internal/provider"
 	// Registering the adapters is a blank import: each package adds itself to
 	// the registry from init, so wiring stays in one place.
-	_ "github.com/learningdog1/ada_prune/internal/provider/anthropic"
-	_ "github.com/learningdog1/ada_prune/internal/provider/command_code"
-	_ "github.com/learningdog1/ada_prune/internal/provider/openai"
-	"github.com/learningdog1/ada_prune/internal/secretbox"
-	"github.com/learningdog1/ada_prune/internal/store"
+	_ "github.com/issueye/ada_prune/internal/provider/anthropic"
+	_ "github.com/issueye/ada_prune/internal/provider/command_code"
+	_ "github.com/issueye/ada_prune/internal/provider/openai"
+	"github.com/issueye/ada_prune/internal/secretbox"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // Options configures the app. An empty DataDir resolves through

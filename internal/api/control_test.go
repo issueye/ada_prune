@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/app"
+	"github.com/issueye/ada_prune/internal/app"
 )
 
 // adminCall performs one control-plane request and decodes the JSON answer.

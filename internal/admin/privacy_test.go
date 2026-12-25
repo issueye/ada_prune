@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/config"
-	"github.com/learningdog1/ada_prune/internal/gateway/privacy"
-	"github.com/learningdog1/ada_prune/internal/secretbox"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/config"
+	"github.com/issueye/ada_prune/internal/gateway/privacy"
+	"github.com/issueye/ada_prune/internal/secretbox"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 func newPrivacyTestService(t *testing.T) (*Service, *store.Store) {

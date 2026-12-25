@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // TestLogDrawerShowsAttemptsNarrow: the request detail at 720 wide

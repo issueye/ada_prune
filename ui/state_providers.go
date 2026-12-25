@@ -3,8 +3,8 @@ package ui
 import (
 	"context"
 	"fmt"
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/gateway"
 	"time"
 )
 

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // dashboardPage is the landing page: the instrument band, the last day's

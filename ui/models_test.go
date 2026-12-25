@@ -10,7 +10,7 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/admin"
 )
 
 // TestModelCardActions pins the card grid's interaction model: every card

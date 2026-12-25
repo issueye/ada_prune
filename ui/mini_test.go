@@ -9,8 +9,8 @@ import (
 
 	"github.com/egoist/mygo"
 	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/gateway"
-	"github.com/learningdog1/ada_prune/internal/store"
+	"github.com/issueye/ada_prune/internal/gateway"
+	"github.com/issueye/ada_prune/internal/store"
 )
 
 // TestParseMiniPrefsDefaults: an empty store means the opt-in defaults —

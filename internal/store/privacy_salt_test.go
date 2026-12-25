@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/secretbox"
+	"github.com/issueye/ada_prune/internal/secretbox"
 )
 
 func TestPrivacySaltGeneratedOnceConcurrently(t *testing.T) {

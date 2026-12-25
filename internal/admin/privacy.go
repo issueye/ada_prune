@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/learningdog1/ada_prune/internal/config"
-	"github.com/learningdog1/ada_prune/internal/gateway/privacy"
+	"github.com/issueye/ada_prune/internal/config"
+	"github.com/issueye/ada_prune/internal/gateway/privacy"
 )
 
 // PrivacyDryRunResult is the settings-page preview: what would be caught

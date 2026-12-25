@@ -29,7 +29,7 @@ try {
     if ($candidate) { $commit = $candidate }
 } catch { }
 
-$module = "github.com/learningdog1/ada_prune"
+$module = "github.com/issueye/ada_prune"
 $ldbase = "-s -w -X $module/internal/version.Version=$Version -X $module/internal/version.Commit=$commit"
 
 Write-Host "Building AdaPrune $Version ($commit) for windows/$Arch" -ForegroundColor Cyan

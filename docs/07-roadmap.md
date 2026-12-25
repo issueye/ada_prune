@@ -36,7 +36,7 @@
 
 | 任务 | 产出 |
 | :--- | :--- |
-| 1.1 初始化仓库 | `go.mod`（module `github.com/learningdog1/ada_prune`）、`.gitignore`、`mygo.json`、目录骨架 |
+| 1.1 初始化仓库 | `go.mod`（module `github.com/issueye/ada_prune`）、`.gitignore`、`mygo.json`、目录骨架 |
 | 1.2 `internal/paths` | 数据目录解析（`PRUNE_DATA_DIR` > 可执行目录旁 `data/`） |
 | 1.3 `internal/config` | `data/config.json` 快照 + `PRUNE_*` 环境变量覆盖 + 原子写 |
 | 1.4 `internal/secretbox` | AES-256-GCM、`.secret.key` 首启生成（`0600`）、`Mask()` |
@@ -207,7 +207,7 @@
 
 | 交付项 | 落点 | 验证 |
 | :--- | :--- | :--- |
-| 模块与目录骨架 | `go.mod`（`github.com/learningdog1/ada_prune`）、`cmd/`、`internal/` | `go build ./...` |
+| 模块与目录骨架 | `go.mod`（`github.com/issueye/ada_prune`）、`cmd/`、`internal/` | `go build ./...` |
 | 数据目录解析 | `internal/paths` | `paths_test.go`（env 覆盖 / 参数优先 / 绝对路径） |
 | 配置单文件 + env | `internal/config` | `config_test.go`（默认写入 / env 钉住 / 持久化 / 未知键保留 / 校验） |
 | AES-256-GCM + 掩码 | `internal/secretbox` | `secretbox_test.go`（往返 / 新鲜 nonce / 篡改拒绝 / 密钥文件 / 短密钥不外泄） |
@@ -764,7 +764,7 @@ P9 首轮（`b9f865d`）交付桌面 UI 打磨与流式可靠性修复后，实�
 `TestStreamFinishErrorIsUpstreamFailure`（失败 finish → 502）、
 `TestStreamEncoderAbortWithholdsTerminator`（三协议 `Abort()` 后 `Close()` 零写入）。
 
-`go test ./...` 目前 **270 个用例**，`gofmt -l .` 与 `go vet ./...` 干净。
+`go test ./...` 全量用例（数量不手写维护，CI 为准），`gofmt -l .` 与 `go vet ./...` 干净。
 
 ### P12 · 桌面 UI 对齐画布设计稿《AdaPrune 网关控制台 UI v0.3》
 

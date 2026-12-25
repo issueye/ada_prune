@@ -6,7 +6,7 @@
 | 版本 | v1.0 |
 | 日期 | 2026-11-07 |
 | 上游 | [01 需求](01-requirements.md) · 契约以 [05](05-api-contract.md) 为准 |
-| 模块路径 | 仓库根，Go module `github.com/learningdog1/ada_prune` |
+| 模块路径 | 仓库根，Go module `github.com/issueye/ada_prune` |
 
 ---
 
@@ -258,7 +258,7 @@ type Adapter interface {
 
 ```
 ada_prune/
-├── go.mod                     module github.com/learningdog1/ada_prune
+├── go.mod                     module github.com/issueye/ada_prune
 ├── mygo.json                  桌面打包描述
 ├── README.md  AGENTS.md  LICENSE  NOTICE
 ├── docs/                      01..07 + screenshots/

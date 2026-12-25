@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	gui "github.com/egoist/mygo/ui"
 
-	"github.com/learningdog1/ada_prune/internal/app"
+	"github.com/issueye/ada_prune/internal/app"
 )
 
 // Run starts the desktop application and blocks until it quits.

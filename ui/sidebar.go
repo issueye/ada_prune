@@ -2,7 +2,7 @@ package ui
 
 import (
 	gui "github.com/egoist/mygo/ui"
-	"github.com/learningdog1/ada_prune/internal/version"
+	"github.com/issueye/ada_prune/internal/version"
 	components "github.com/oneo-me/onevra/source/components"
 )
 

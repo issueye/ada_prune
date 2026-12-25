@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/learningdog1/ada_prune/internal/app"
+	"github.com/issueye/ada_prune/internal/app"
 )
 
 // newServer boots a real app on a temp data directory and wraps its handler.

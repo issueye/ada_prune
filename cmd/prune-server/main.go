@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/app"
-	"github.com/learningdog1/ada_prune/internal/version"
+	"github.com/issueye/ada_prune/internal/app"
+	"github.com/issueye/ada_prune/internal/version"
 )
 
 func main() {

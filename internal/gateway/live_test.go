@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
-	"github.com/learningdog1/ada_prune/internal/logging"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/logging"
 )
 
 // TestLiveRegistryRegisterSnapshotUnregister: a snapshot lists the calls

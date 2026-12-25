@@ -3,7 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
-	"github.com/learningdog1/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/admin"
 	"math"
 	"strconv"
 	"strings"

@@ -9,8 +9,8 @@ import (
 
 	gui "github.com/egoist/mygo/ui"
 
-	"github.com/learningdog1/ada_prune/internal/admin"
-	"github.com/learningdog1/ada_prune/internal/app"
+	"github.com/issueye/ada_prune/internal/admin"
+	"github.com/issueye/ada_prune/internal/app"
 )
 
 // chatTester loads the chat page with the demo provider, its two models and a

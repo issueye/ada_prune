@@ -20,7 +20,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/learningdog1/ada_prune/internal/gateway/ir"
+	"github.com/issueye/ada_prune/internal/gateway/ir"
 )
 
 // Kind identifies one detectable category of sensitive content.
